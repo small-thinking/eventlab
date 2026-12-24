@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from . import weather
-from .dataset import Dataset
+from .dataset import Dataset, sample
 from .engine import Policy
 from .intrinsic import NY, ForecastSet, capture_forward, inputs_id
 from .jobs import Jobs, TaskError
@@ -90,6 +90,8 @@ class Experiments:
     def source(self, identifier):
         if identifier == "default":
             return self.desk.data, self.desk.sets
+        if identifier == "baseline":
+            return sample(), {}
         with self.jobs.lock:
             row = self.jobs.db.execute(
                 "SELECT archive,recordings FROM forward_tests WHERE id=?", (identifier,)
@@ -111,17 +113,23 @@ class Experiments:
                 label=label,
                 compatible=compatible,
                 synthetic=data.snapshots[0].venue == "sample",
-                kind="builtin" if identifier == "default" else "forward",
+                kind="builtin" if identifier in {"default", "baseline"} else "forward",
                 deletable=False,
                 market_count=len({m.ticker for m in data.snapshots}),
                 settled=len(data.settlements),
             )
 
-        return [describe("default", self.desk.data.label)] + [
+        baseline = "Offline baseline · 20 synthetic markets"
+        offline_default = self.desk.archive is None
+        sources = [describe("default", baseline if offline_default else self.desk.data.label)]
+        sources.extend(
             describe(s["id"], s["name"] + " · " + s["date"])
             for s in studies
             if not s["id"].startswith("capture-")
-        ]
+        )
+        if not offline_default:
+            sources.append(describe("baseline", baseline))
+        return sources
 
     def backtest(
         self, *, name, variants, cutoff=None, min_edge=None, estimator=None, source_id="default"

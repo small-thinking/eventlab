@@ -75,3 +75,55 @@ def test_invalid_venue_guard_and_replay_input(tmp_path):
         desk.experiment("B", 0.03)
         assert desk.s.runs()[0]["dataset"] == custom.label
         assert len(desk.s.runs()) == 1
+
+
+def test_dashboard_assets_match_running_api_after_checkout_changes(tmp_path, monkeypatch):
+    from eventlab import web
+
+    assets = tmp_path / "static"
+    assets.mkdir()
+    monkeypatch.setattr(web, "STATIC", assets)
+    names = {"index.html": "/", "app.js": "/static/app.js", "style.css": "/static/style.css"}
+    for name in names:
+        (assets / name).write_text("before")
+    with closing(Desk(tmp_path)) as desk:
+        app = create_app(desk)
+        for name in names:
+            (assets / name).write_text("after")
+
+        async def check():
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1"
+            ) as client:
+                for url in names.values():
+                    response = await client.get(url)
+                    assert response.text == "before"
+                    assert response.headers["cache-control"] == "no-store"
+
+        anyio.run(check)
+
+
+def test_shared_library_does_not_merge_accounts_and_baseline_survives_bad_metadata(tmp_path):
+    root = tmp_path / "shared"
+    path = tmp_path / "custom.json"
+    archive = sample()
+    archive.name = "custom"
+    path.write_text(archive.model_dump_json())
+    with (
+        closing(Desk(tmp_path / "a", dataset_dir=root)) as a,
+        closing(Desk(tmp_path / "b", archive=path, dataset_dir=root)) as b,
+    ):
+        assert a.library.sets.samefile(b.library.sets)
+        assert len(a.s.runs()) == 2 and not b.s.runs()
+        assert a.state()["replay_sources"][0]["label"].startswith("Offline baseline")
+        assert b.state()["replay_sources"][0]["label"] == archive.label
+        assert not a.state()["dataset_warning"]
+        (a.library.sets / ("hist-" + "c" * 32 + ".json")).write_text("broken")
+        state = b.state()
+        assert state["dataset_warning"] and "broken" not in state["dataset_warning"]
+        baseline = next(r for r in state["replay_sources"] if r["id"] == "baseline")
+        assert baseline["synthetic"] and baseline["market_count"] == 20
+        assert "production" in baseline["compatible"] and not baseline["deletable"]
+        data, records = b.lab.source("baseline")
+        assert data.label == sample().label and not records
+        assert a.state()["dataset_warning"]

@@ -235,6 +235,7 @@
             </div>
           </div>
           <div id="backtest-message" class="message" role="status" hidden></div>
+          <div id="dataset-warning" class="message" role="status" hidden></div>
           <section class="panel pair-composer">
             <div class="panel-header">
               <div>
@@ -245,24 +246,111 @@
             </div>
             <form id="backtest-form" class="pair-form">
               <div class="field">
-                <label for="control-select">CONTROL</label
-                ><select id="control-select" required></select>
+                <label id="control-label" for="control-picker">CONTROL</label>
+                <div class="pair-picker" data-picker="control-select">
+                  <select
+                    id="control-select"
+                    class="pair-native-select"
+                    required
+                    tabindex="-1"
+                    aria-hidden="true"
+                  ></select>
+                  <button
+                    id="control-picker"
+                    aria-controls="control-picker-list"
+                    disabled
+                    class="pair-picker-button"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-labelledby="control-label control-picker-value"
+                  >
+                    <span id="control-picker-value" class="pair-picker-value">Loading strategies…</span
+                    ><span class="pair-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div
+                    id="control-picker-list"
+                    class="pair-picker-list"
+                    role="listbox"
+                    aria-labelledby="control-label"
+                    hidden
+                  ></div>
+                </div>
               </div>
               <div class="field">
-                <label for="test-select">TEST</label
-                ><select id="test-select" required></select>
+                <label id="test-label" for="test-picker">TEST</label>
+                <div class="pair-picker" data-picker="test-select">
+                  <select
+                    id="test-select"
+                    class="pair-native-select"
+                    required
+                    tabindex="-1"
+                    aria-hidden="true"
+                  ></select>
+                  <button
+                    id="test-picker"
+                    aria-controls="test-picker-list"
+                    disabled
+                    class="pair-picker-button"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-labelledby="test-label test-picker-value"
+                  >
+                    <span id="test-picker-value" class="pair-picker-value">Loading strategies…</span
+                    ><span class="pair-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div
+                    id="test-picker-list"
+                    class="pair-picker-list"
+                    role="listbox"
+                    aria-labelledby="test-label"
+                    hidden
+                  ></div>
+                </div>
               </div>
               <div class="field">
-                <label for="dataset-select">DATASET</label
-                ><select id="dataset-select" required></select>
+                <label id="dataset-label" for="dataset-picker">DATASET</label>
+                <div class="pair-picker" data-picker="dataset-select">
+                  <select
+                    id="dataset-select"
+                    class="pair-native-select"
+                    required
+                    tabindex="-1"
+                    aria-hidden="true"
+                  ></select>
+                  <button
+                    id="dataset-picker"
+                    aria-controls="dataset-picker-list"
+                    disabled
+                    class="pair-picker-button"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-labelledby="dataset-label dataset-picker-value"
+                  >
+                    <span id="dataset-picker-value" class="pair-picker-value">Loading datasets…</span
+                    ><span class="pair-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div
+                    id="dataset-picker-list"
+                    class="pair-picker-list"
+                    role="listbox"
+                    aria-labelledby="dataset-label"
+                    hidden
+                  ></div>
+                </div>
               </div>
-              <button id="run-backtest" class="primary-button" type="submit">
+              <button id="run-backtest" class="primary-button" type="submit" disabled>
                 <span>Start backtest</span><span aria-hidden="true">↗</span>
               </button>
             </form>
             <p id="pair-form-note" class="pair-form-note">
               Backtests use stored data. No paid model calls or live orders.
             </p>
+            <button id="pair-retry" class="text-button pair-retry" type="button" hidden>
+              Retry loading
+            </button>
           </section>
           <details id="dataset-library" class="panel utility-details">
             <summary>
@@ -273,8 +361,9 @@
             </summary>
             <div class="utility-body">
               <p class="form-hint">
-                Choose 1–90 completed New York opening days for Kalshi NYC high temperature (KXHIGHNY).
-                Cached days are reused. Rebuild a range to include later settlements.
+                Choose 1–91 inclusive New York dates through today for Kalshi NYC high temperature
+                (KXHIGHNY). Today is provisional. Regenerate a range later to refresh incomplete days and
+                settlements.
               </p>
               <form id="dataset-form" class="dataset-form">
                 <div class="field">
@@ -299,7 +388,7 @@
                 </button>
               </form>
               <button id="dataset-defaults" class="text-button" type="button">
-                Use last 30 completed days
+                Use default dates (through today)
               </button>
               <div id="dataset-jobs" class="dataset-jobs"></div>
               <div id="dataset-list" class="dataset-list"></div>

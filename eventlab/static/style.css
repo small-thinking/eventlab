@@ -1949,6 +1949,113 @@ code {
   font-size: 13px;
   font-weight: 650;
 }
+.pair-form .pair-picker {
+  position: relative;
+  min-width: 0;
+}
+.pair-form .pair-native-select {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.pair-picker-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  border: 1px solid #b9cfc0;
+  border-radius: 6px;
+  background: #fff;
+  color: #305542;
+  font:
+    650 13px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.pair-picker-button:hover,
+.pair-picker-button[aria-expanded="true"] {
+  border-color: var(--green);
+  background: #f9fcf9;
+}
+.pair-picker-button:focus-visible,
+.pair-picker-option:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.pair-picker-button:disabled {
+  color: #85998a;
+  background: #f6f8f6;
+  cursor: not-allowed;
+}
+.pair-picker-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.pair-chevron {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  margin-right: 3px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-3px) rotate(45deg);
+  pointer-events: none;
+}
+.pair-picker-list {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid #b9cfc0;
+  border-radius: 7px;
+  background: #fff;
+  box-shadow: 0 12px 28px #243e2d24;
+}
+.pair-picker-list[hidden] {
+  display: none;
+}
+.pair-picker-option {
+  overflow-wrap: anywhere;
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #365845;
+  font:
+    600 12px -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.pair-picker-option:hover,
+.pair-picker-option:focus-visible,
+.pair-picker-option[aria-selected="true"] {
+  background: #eaf3ec;
+}
+.pair-picker-option:disabled {
+  color: #9aaba0;
+  cursor: not-allowed;
+}
 .pair-form .primary-button {
   height: 42px;
   padding-inline: 17px;
@@ -1959,6 +2066,12 @@ code {
   border-top: 1px solid var(--line-soft);
   color: #728779;
   font-size: 12px;
+}
+.pair-retry {
+  margin: 0 22px 14px;
+}
+.pair-retry[hidden] {
+  display: none;
 }
 .utility-details {
   margin-bottom: 10px;

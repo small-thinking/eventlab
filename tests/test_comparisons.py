@@ -148,7 +148,7 @@ async def test_generated_dataset_reuse_then_delete_without_erasing_results(tmp_p
         out = {}
         for day in days:
             calls.append(day)
-            out[day] = day_data(day)
+            out[day] = None if day == datetime.now(NY).date() else day_data(day)
             progress(day)
         return out
 
@@ -161,15 +161,26 @@ async def test_generated_dataset_reuse_then_delete_without_erasing_results(tmp_p
         now = datetime.now(NY).date()
         defaults = desk.state()["dataset_defaults"]
         assert defaults["start"] == (now - timedelta(days=30)).isoformat()
+        assert defaults["end"] == now.isoformat()
         endpoint = "/api/datasets"
-        for count in (0, 91):
-            bad = {"start": (now - timedelta(days=count)).isoformat(), "end": defaults["end"]}
-            assert (await client.post(endpoint, json=bad)).status_code == 422
+        bad = {"start": (now - timedelta(days=91)).isoformat(), "end": defaults["end"]}
+        assert (await client.post(endpoint, json=bad)).status_code == 422
+        assert (
+            await client.post(
+                endpoint,
+                json={"start": defaults["start"], "end": (now + timedelta(days=1)).isoformat()},
+            )
+        ).status_code == 422
         old = {k: (now - timedelta(days=n)).isoformat() for k, n in [("start", 32), ("end", 3)]}
         first = await wait(client, await client.post(endpoint, json=old))
         assert first["fetched_days"] == 30
         job = await wait(client, await client.post(endpoint, json=defaults))
-        assert job["reused_days"] == 28 and job["fetched_days"] == 2 and len(calls) == 32
+        assert job["reused_days"] == 28 and job["fetched_days"] == 3 and len(calls) == 33
+        assert job["provisional_days"] == 1 and job["omitted_days"] == 1
+        assert not (desk.library.days / f"{now.isoformat()}.json").exists()
+        again = await wait(client, await client.post(endpoint, json=defaults))
+        assert again["reused_days"] == 30 and again["fetched_days"] == 1
+        assert len(calls) == 34 and calls[-1] == now
         identifier = job["source_id"]
         trial = await pair(client, "production", "wider_edge", identifier)
         assert len(trial["markets"]) == 90

@@ -231,7 +231,7 @@ def _settlement(raw: dict, quote_at: int) -> Settlement | None:
         return None
     outcome = {"yes": 1, "no": 0}.get(raw.get("result"))
     at = _ts(raw.get("settlement_ts"))
-    if outcome is None or at <= quote_at:
+    if outcome is None or at <= quote_at or at > int(time.time()):
         return None
     return Settlement(ticker=raw["ticker"], settled_at=at, outcome=outcome)
 
@@ -239,6 +239,8 @@ def _settlement(raw: dict, quote_at: int) -> Settlement | None:
 def _day(
     client: httpx.Client, day: date, cutoff: int, page_cache: dict[tuple[str, str], list[dict]]
 ) -> Dataset | None:
+    now = int(time.time())
+    current_day = day == datetime.fromtimestamp(now, _NY).date()
     raw_by_ticker: dict[str, dict] = {}
     for event in _event_candidates(day):
         for path in ("/markets", "/historical/markets"):
@@ -256,6 +258,8 @@ def _day(
     snapshots, evidence, settlements = [], [], []
     for raw in raw_by_ticker.values():
         opened = _ts(raw["open_time"])
+        if current_day and opened + _DECISION_HOURS * 3600 > now:
+            continue
         settled = _ts(raw.get("settlement_ts"))
         ticker = quote(raw["ticker"], safe="")
         path = (
@@ -268,20 +272,37 @@ def _day(
             path,
             {
                 "start_ts": opened,
-                "end_ts": opened + (_DECISION_HOURS + 1) * 3600,
+                "end_ts": min(opened + (_DECISION_HOURS + 1) * 3600, now)
+                if current_day
+                else opened + (_DECISION_HOURS + 1) * 3600,
                 "period_interval": 60,
             },
         )
         if body.get("ticker") != raw["ticker"] or not isinstance(body.get("candlesticks"), list):
             raise ValueError("Mismatched Kalshi candle response")
-        built = _build(raw, [c for c in body["candlesticks"] if isinstance(c, dict)])
+        candles = [
+            c
+            for c in body["candlesticks"]
+            if isinstance(c, dict)
+            and (
+                not current_day
+                or (isinstance(c.get("end_period_ts"), int) and c["end_period_ts"] <= now)
+            )
+        ]
+        if current_day and _pick_decision(candles, opened, opened + _DECISION_HOURS * 3600) is None:
+            continue
+        built = _build(raw, candles)
         snapshot, earlier = built
+        if current_day and (snapshot.yes_ask is None or snapshot.no_ask is None):
+            continue
         snapshots.append(snapshot)
         if earlier:
             evidence.append(earlier)
         final = _settlement(raw, snapshot.as_of)
         if final:
             settlements.append(final)
+    if not snapshots:
+        return None
     return Dataset(
         name=f"KXHIGHNY opened {day.isoformat()}",
         snapshots=snapshots,

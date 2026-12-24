@@ -26,10 +26,10 @@ def _safe_directory(path: Path) -> None:
         raise TaskError("Dataset folder cannot be a symlink.")
     if path.exists() and not path.is_dir():
         raise TaskError("Dataset folder must be a directory.")
+    # Keep pre-existing user-selected roots intact. New folders are owner-only.
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if path.is_symlink():
         raise TaskError("Dataset folder cannot be a symlink.")
-    path.chmod(0o700)
 
 
 def _atomic_json(path: Path, value: dict) -> None:
@@ -119,10 +119,10 @@ class DatasetLibrary:
     ) -> dict:
         if type(start) is not date or type(end) is not date or start > end:
             raise TaskError("Choose a valid inclusive New York date range.")
-        yesterday = datetime.now(NY).date() - timedelta(days=1)
+        today = datetime.now(NY).date()
         count = (end - start).days + 1
-        if count < 1 or count > 90 or end > yesterday:
-            raise TaskError("Choose 1–90 completed New York days through yesterday.")
+        if count < 1 or count > 91 or end > today:
+            raise TaskError("Choose 1–91 inclusive New York days through today.")
         if not isinstance(name, str) or len(name) > 80:
             raise TaskError("Dataset name must be at most 80 characters.")
         label = name.strip() or f"KXHIGHNY {start.isoformat()} to {end.isoformat()}"
@@ -141,7 +141,7 @@ class DatasetLibrary:
         except ImportError as exc:
             raise TaskError("Historical provider is unavailable.") from exc
         dates = [start + timedelta(days=index) for index in range(count)]
-        today = datetime.now(NY).date().isoformat()
+        today = datetime.now(NY).date()
         cached: dict[date, Dataset | None] = {}
         missing: list[date] = []
         reused = 0
@@ -155,6 +155,10 @@ class DatasetLibrary:
         report(0, "Checking local history")
         for index, day in enumerate(dates):
             path = self.days / f"{day.isoformat()}.json"
+            if day == today:
+                # Ignore any existing entry; today's listing and candles can still change.
+                missing.append(day)
+                continue
             if not path.exists() and not path.is_symlink():
                 missing.append(day)
                 continue
@@ -172,7 +176,7 @@ class DatasetLibrary:
             _validate_day(data, day)
             reused += 1
             unresolved = len({row.ticker for row in data.snapshots}) > len(data.settlements)
-            if unresolved and entry.get("checked_on") != today:
+            if unresolved and entry.get("checked_on") != today.isoformat():
                 try:
                     refreshed = _dataset(history.refresh_settlements(data))
                 except TaskError:
@@ -184,7 +188,11 @@ class DatasetLibrary:
                 data = refreshed
                 _atomic_json(
                     path,
-                    {"day": day.isoformat(), "checked_on": today, "dataset": data.model_dump()},
+                    {
+                        "day": day.isoformat(),
+                        "checked_on": today.isoformat(),
+                        "dataset": data.model_dump(),
+                    },
                 )
             cached[day] = data
             report(int(70 * (index + 1) / count), f"Reusing {day.isoformat()}")
@@ -211,26 +219,38 @@ class DatasetLibrary:
                         cached[day] = None
                         entry = {
                             "day": day.isoformat(),
-                            "checked_on": today,
+                            "checked_on": today.isoformat(),
                             "empty": True,
                             "dataset": None,
                         }
                     else:
                         data = _dataset(raw)
                         _validate_day(data, day)
+                        if day == today:
+                            now = int(time.time())
+                            if any(row.as_of > now for row in data.snapshots) or any(
+                                row.settled_at > now for row in data.settlements
+                            ):
+                                raise TaskError("Today's history includes future market data.")
                         cached[day] = data
                         entry = {
                             "day": day.isoformat(),
-                            "checked_on": today,
+                            "checked_on": today.isoformat(),
                             "dataset": data.model_dump(),
                         }
-                    _atomic_json(self.days / f"{day.isoformat()}.json", entry)
+                    if day != today:
+                        _atomic_json(self.days / f"{day.isoformat()}.json", entry)
                     report(
-                        5 + int(75 * (dates.index(day) + 1) / count), f"Cached {day.isoformat()}"
+                        5 + int(75 * (dates.index(day) + 1) / count),
+                        f"{'Fetched' if day == today else 'Cached'} {day.isoformat()}",
                     )
         report(85, "Assembling immutable dataset")
         populated = [cached[day] for day in dates if cached[day] is not None]
         if not populated:
+            if start == today:
+                raise TaskError(
+                    "Today's NYC markets have no eligible decision quotes yet. Include earlier dates or retry later."
+                )
             raise TaskError("No KXHIGHNY markets were found in this date range.")
         try:
             merged = Dataset(
@@ -260,6 +280,8 @@ class DatasetLibrary:
             "synthetic": False,
             "no_signal": len(tickers - {row.event for row in merged.evidence}),
             "empty_days": count - len(populated),
+            "provisional_days": int(today in dates),
+            "omitted_days": int(today in dates and cached[today] is None),
         }
         _atomic_json(
             self.sets / f"{identifier}.json", {"metadata": metadata, "dataset": merged.model_dump()}

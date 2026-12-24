@@ -6,8 +6,7 @@ from threading import Event, Thread
 from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -47,7 +46,7 @@ class Pair(BaseModel):
     model_config = ConfigDict(extra="forbid")
     control: Strategy = "production"
     test: Strategy
-    source_id: str = Field(pattern=r"^(default|(?:hist-)?[a-f0-9]{32})$")
+    source_id: str = Field(pattern=r"^(default|baseline|(?:hist-)?[a-f0-9]{32})$")
 
 
 class BuildDataset(Experiment):
@@ -131,9 +130,23 @@ def create_app(desk: Desk, interval=0, settle_interval=0):
         response.headers["Cache-Control"] = "no-store"
         return response
 
+    # Bind the three dashboard files to this process's API. Updating a checkout
+    # must not serve a new form against the previous server's response schema.
+    html = (STATIC / "index.html").read_bytes()
+    script = (STATIC / "app.js").read_bytes()
+    styles = (STATIC / "style.css").read_bytes()
+
     @app.get("/")
     def home():
-        return FileResponse(STATIC / "index.html")
+        return HTMLResponse(html)
+
+    @app.get("/static/app.js")
+    def javascript():
+        return Response(script, media_type="text/javascript")
+
+    @app.get("/static/style.css")
+    def stylesheet():
+        return Response(styles, media_type="text/css")
 
     @app.get("/api/state")
     def state():
@@ -178,8 +191,8 @@ def create_app(desk: Desk, interval=0, settle_interval=0):
 
     @app.post("/api/datasets", status_code=202)
     def build(body: BuildDataset):
-        if body.end >= datetime.now(NY).date() or not 0 <= (body.end - body.start).days < 90:
-            raise HTTPException(422, "Choose 1 to 90 complete days through yesterday in New York.")
+        if body.end > datetime.now(NY).date() or not 0 <= (body.end - body.start).days <= 90:
+            raise HTTPException(422, "Choose 1 to 91 inclusive days through today in New York.")
         title = body.name.strip() or f"NYC high · {body.start} – {body.end}"
 
         def work(group):
@@ -195,6 +208,8 @@ def create_app(desk: Desk, interval=0, settle_interval=0):
                     source_id=meta["id"],
                     reused_days=meta["reused_days"],
                     fetched_days=meta["fetched_days"],
+                    provisional_days=meta["provisional_days"],
+                    omitted_days=meta["omitted_days"],
                 )
                 desk.lab.jobs.complete(job)
 
@@ -238,5 +253,4 @@ def create_app(desk: Desk, interval=0, settle_interval=0):
     def settle(identifier: str):
         return submit(desk.lab.settle, identifier=identifier)
 
-    app.mount("/static", StaticFiles(directory=STATIC))
     return app

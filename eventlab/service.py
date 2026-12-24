@@ -13,6 +13,7 @@ from .dataset import HOUR, START, load, sample
 from .engine import Engine
 from .experiments import Experiments, policy_for, select_recording, study_summary
 from .intrinsic import NY, read_sets
+from .jobs import TaskError
 from .library import DatasetLibrary
 from .reasoning import build_pipeline
 from .replay import Replay, evidence_reader, run, settle_frozen
@@ -31,6 +32,7 @@ class Desk:
         batch=3,
         *,
         forward_client=None,
+        dataset_dir: Path | None = None,
     ):
         if mode not in ("sample", "kalshi", "polymarket_us") or backend not in (
             "offline",
@@ -89,7 +91,9 @@ class Desk:
             self.engine = Engine(self.s, pipeline, policy, live=True)
 
         self.lab = Experiments(self, stem.with_suffix(".sqlite"), forward_client)
-        self.library = DatasetLibrary(folder / "datasets")
+        self.library = DatasetLibrary(
+            dataset_dir if dataset_dir is not None else folder / "datasets"
+        )
         self.comparisons = Comparisons(self.lab, self.library)
 
     def close(self):
@@ -189,6 +193,15 @@ class Desk:
     def state(self):
         variants = [load_variant(name) for name in list_variants()]
         studies = self.lab.history()
+        # An unreadable local manifest must not disable built-in replays or the live desk.
+        library_error = None
+        try:
+            historical = self.library.list()
+        except (TaskError, OSError):
+            historical = []
+            library_error = (
+                "Cannot read the dataset library. Check saved files and permissions, then refresh."
+            )
         runs = self.s.runs()
         # Older releases saved initial capture reports without kind/batch metadata.
         by_id = {r["id"]: r for r in runs}
@@ -207,8 +220,9 @@ class Desk:
             backend=self.backend,
             dataset=self.data.label,
             variants=[dict(v.snapshot(), prompt_sources=prompt_sources(v)) for v in variants],
+            dataset_warning=library_error,
             replay_sources=self.lab.sources(studies, variants)
-            + [dict(m, compatible=[v.name for v in variants]) for m in self.library.list()],
+            + [dict(m, compatible=[v.name for v in variants]) for m in historical],
             forecast_sets=[
                 dict(
                     r.describe(self.data),
@@ -238,6 +252,4 @@ class Desk:
 
 def dataset_defaults():
     today = datetime.now(NY).date()
-    return dict(
-        start=(today - timedelta(days=30)).isoformat(), end=(today - timedelta(days=1)).isoformat()
-    )
+    return dict(start=(today - timedelta(days=30)).isoformat(), end=today.isoformat())

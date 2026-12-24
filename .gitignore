@@ -44,8 +44,37 @@ tokens.json
 *credentials.local.*
 *.secret.*
 *.auth.json
-api_key.txt
-api-key.txt
+*.p12.*
+*.pfx.*
+*.jwk.*
+*.private-key
+*.kdbx
+*.token
+*.token.*
+*.secret
+*.secrets
+*.credentials
+*.access_token
+*.api-key
+*.api_key
+*.api-key.*
+*.api_key.*
+api_key.*
+api-key.*
+*.session
+*.session-*
+*.har
+*.cookies
+cookies.txt
+cookies.json
+.aws/
+.ssh/
+.secrets/
+credentials/
+secrets/
+private/
+exports/
+logs/
 api_keys.json
 api-keys.json
 client_secret*.json
@@ -55,11 +84,11 @@ service-account*.json
 .local/
 data/
 datasets/
-/private/
-/secrets/
-/credentials/
-/exports/
-/logs/
+# Generated artifacts also stay private with a custom --dataset-dir.
+**/sets/hist-*.json
+**/days/????-??-??.json
+.build.lock
+.writing-*.json
 .env.d/
 *.sqlite*
 *.db*
@@ -78,7 +107,7 @@ datasets/
 *.egg-info/
 
 # Python and local tool caches
-.venv/
+.venv
 .uv-cache/
 .ruff_cache/
 .pytest_cache/

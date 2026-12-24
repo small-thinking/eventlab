@@ -65,6 +65,7 @@
   let pairRequest = 0;
   const forwardChallengers = new Set();
   let jobsPolling = false;
+  let datasetDatesEdited = false;
 
   const displayValue = (value) =>
     value == null ? "—" : typeof value === "string" ? value : JSON.stringify(value);
@@ -277,6 +278,45 @@
       parts.push(`${number(extra.length)} configuration change${extra.length === 1 ? "" : "s"}`);
     return parts.join(" · ") || "Matches production";
   }
+  function closePairPickers(focus = false) {
+    document.querySelectorAll(".pair-picker").forEach((picker) => {
+      const button = picker.querySelector(".pair-picker-button");
+      const list = picker.querySelector(".pair-picker-list");
+      if (focus && !list.hidden) button.focus();
+      list.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+    });
+  }
+  function renderPairPicker(id, emptyLabel) {
+    const select = $(id);
+    const picker = select.closest(".pair-picker");
+    const button = picker.querySelector(".pair-picker-button");
+    const list = picker.querySelector(".pair-picker-list");
+    const options = [...select.options];
+    const signature = JSON.stringify(
+      options.map((option) => [option.value, option.textContent, option.disabled]),
+    );
+    if (list.dataset.signature !== signature) {
+      list.innerHTML = options
+        .map(
+          (option, index) =>
+            `<button type="button" class="pair-picker-option" role="option" data-index="${index}" ${option.disabled ? "disabled" : ""}>${esc(option.textContent)}</button>`,
+        )
+        .join("");
+      list.dataset.signature = signature;
+      closePairPickers();
+    }
+    const chosen = options.find((option) => option.value === select.value);
+    picker.querySelector(".pair-picker-value").textContent = chosen?.textContent || emptyLabel;
+    button.disabled = !options.some((option) => !option.disabled);
+    button.title = chosen?.textContent || emptyLabel;
+    list.querySelectorAll(".pair-picker-option").forEach((option) => {
+      option.setAttribute(
+        "aria-selected",
+        String(options[Number(option.dataset.index)]?.value === select.value),
+      );
+    });
+  }
   function renderPairForm() {
     const variants = arr(state.variants);
     const names = variants.map((variant) => variant.name);
@@ -295,12 +335,15 @@
           ? "wider_edge"
           : names.find((name) => name !== controlName);
     control.innerHTML = variants
-      .map((variant) => `<option value="${esc(variant.name)}">${esc(variant.name)}</option>`)
+      .map(
+        (variant) =>
+          `<option value="${esc(variant.name)}">${esc(variant.name)}${variant.name === "production" ? " · default" : ""}</option>`,
+      )
       .join("");
     test.innerHTML = variants
       .map(
         (variant) =>
-          `<option value="${esc(variant.name)}" ${variant.name === controlName ? "disabled" : ""}>${esc(variant.name)}</option>`,
+          `<option value="${esc(variant.name)}" ${variant.name === controlName ? "disabled" : ""}>${esc(variant.name)}${variant.name === "production" ? " · default" : ""}</option>`,
       )
       .join("");
     control.value = controlName || "";
@@ -316,7 +359,12 @@
           built.reused_days +
           " days reused, " +
           built.fetched_days +
-          " days fetched.",
+          " days fetched." +
+          (built.omitted_days
+            ? " Today has no eligible quotes yet and was omitted."
+            : built.provisional_days
+              ? " Today is provisional. Rebuild later to refresh."
+              : ""),
       );
     }
     if (!sources.some((source) => String(source.id) === String(selectedSourceId)))
@@ -324,21 +372,34 @@
     data.innerHTML = sources
       .map(
         (source) =>
-          `<option value="${esc(source.id)}">${esc(source.label)} · ${esc(source.kind || "archive")}${source.kind === "historical" ? " · " + esc(source.id.slice(-6)) : ""}</option>`,
+          `<option value="${esc(source.id)}">${esc(source.label)}${source.kind === "historical" ? " · " + esc(source.id.slice(-6)) : source.kind === "forward" ? " · Forward" : ""}</option>`,
       )
       .join("");
     data.value = selectedSourceId;
+    renderPairPicker("control-select", "No strategies available");
+    renderPairPicker("test-select", "No distinct test available");
+    renderPairPicker("dataset-select", "No datasets available");
     const source = sources.find((item) => String(item.id) === String(selectedSourceId));
     const compatible = arr(source?.compatible);
     const missing = [controlName, testName].filter((name) => name && !compatible.includes(name));
-    $("pair-form-note").textContent = missing.length
-      ? `${missing.join(" and ")} need${missing.length === 1 ? "s" : ""} a fresh recording for this dataset. Choose compatible strategies or another dataset.`
-      : source?.kind === "historical"
-        ? `${number(source.market_count)} contracts · ${number(source.settled)} settled · ${number(source.no_signal)} without a signal. Earlier quotes supply forecasts. Prompt changes alone have no effect.`
-        : source?.kind === "forward" || (source?.kind === "builtin" && state.backend === "intrinsic")
-          ? "Recorded forward forecasts are reused. No new model calls or live orders. Scores may be pending settlement."
-          : "Stored replay data only. No paid model calls or live orders.";
-    $("run-backtest").disabled = !controlName || !testName || missing.length > 0;
+    $("pair-retry").hidden = variants.length > 0 && sources.length > 0;
+    $("pair-form-note").textContent = !variants.length
+      ? "This server is using an older API. Restart EventLab and refresh. Strategies are missing from service state."
+      : !sources.length
+        ? "This server is using an older API. Restart EventLab and refresh. Datasets are missing from service state."
+        : variants.length < 2
+          ? "Add another strategy before starting a comparison."
+          : missing.length
+            ? `${missing.join(" and ")} need${missing.length === 1 ? "s" : ""} a fresh recording for this dataset. Choose compatible strategies or another dataset.`
+            : source?.synthetic
+              ? "These synthetic markets let you check the full workflow offline. No API key is needed."
+              : source?.kind === "historical"
+                ? `${number(source.market_count)} contracts · ${number(source.settled)} settled · ${number(source.no_signal)} without a signal. Earlier quotes supply forecasts. Prompt changes alone have no effect.`
+                : source?.kind === "forward" ||
+                    (source?.kind === "builtin" && state.backend === "intrinsic")
+                  ? "Recorded forward forecasts are reused. No new model calls or live orders. Scores may be pending settlement."
+                  : "Stored replay data only. No paid model calls or live orders.";
+    $("run-backtest").disabled = !controlName || !testName || !source || missing.length > 0;
   }
 
   function variantChoices(id, selected, forward = false) {
@@ -441,14 +502,16 @@
     $("generate-dataset").disabled = arr(state.jobs).some(
       (j) => j.kind === "dataset" && ["queued", "running"].includes(j.status),
     );
-    if (!$("dataset-start").value) $("dataset-start").value = defaults.start || "";
-    if (!$("dataset-end").value) $("dataset-end").value = defaults.end || "";
+    if (!datasetDatesEdited) {
+      $("dataset-start").value = defaults.start || "";
+      $("dataset-end").value = defaults.end || "";
+    }
     const sources = arr(state.replay_sources);
     $("dataset-list").innerHTML = sources.length
       ? sources
           .map(
             (source) =>
-              `<div class="library-row"><div><strong>${esc(source.label)}</strong><small>${esc(source.kind || "archive")} · ${number(source.market_count)} markets · ${number(source.settled)} settled${source.start && source.end ? ` · ${esc(source.start)} to ${esc(source.end)}` : ""}${source.reused_days != null ? ` · ${number(source.reused_days)} days reused` : ""}${source.fetched_days != null ? ` · ${number(source.fetched_days)} days fetched` : ""}${source.kind === "historical" ? ` · ${number(source.no_signal)} without signal · ${number(source.empty_days)} empty days · ${esc(source.id.slice(-6))}` : ""}</small></div>${source.deletable ? `<button type="button" class="text-button delete-dataset" data-id="${esc(source.id)}" data-label="${esc(source.label)}">Delete</button>` : '<span class="library-keep">BUILT IN</span>'}</div>`,
+              `<div class="library-row"><div><strong>${esc(source.label)}</strong><small>${esc(source.kind || "archive")} · ${number(source.market_count)} markets · ${number(source.settled)} settled${source.start && source.end ? ` · ${esc(source.start)} to ${esc(source.end)}` : ""}${source.reused_days != null ? ` · ${number(source.reused_days)} days reused` : ""}${source.fetched_days != null ? ` · ${number(source.fetched_days)} days fetched` : ""}${source.kind === "historical" ? ` · ${number(source.no_signal)} without signal · ${number(source.empty_days)} empty days${source.omitted_days ? " · Final date omitted" : source.provisional_days ? " · Provisional final date" : ""} · ${esc(source.id.slice(-6))}` : ""}</small></div>${source.deletable ? `<button type="button" class="text-button delete-dataset" data-id="${esc(source.id)}" data-label="${esc(source.label)}">Delete</button>` : '<span class="library-keep">BUILT IN</span>'}</div>`,
           )
           .join("")
       : '<p class="empty-state">No datasets available.</p>';
@@ -894,6 +957,7 @@
       state.last_error ? `Latest service warning: ${state.last_error}` : "",
       !!state.last_error,
     );
+    setMessage("dataset-warning", state.dataset_warning || "", !!state.dataset_warning);
     renderMetrics();
     renderQueue();
     renderDecision();
@@ -926,10 +990,24 @@
   async function refresh() {
     try {
       state = await request("/api/state");
+      if ($("backtest-message").dataset.loadError) {
+        delete $("backtest-message").dataset.loadError;
+        setMessage("backtest-message", "");
+      }
       render();
     } catch (error) {
+      $("backtest-message").dataset.loadError = "1";
+      $("pair-retry").hidden = false;
+      $("run-backtest").disabled = true;
+      closePairPickers();
+      if (!state) {
+        for (const key of ["control", "test", "dataset"]) {
+          $(key + "-picker").disabled = true;
+          $(key + "-picker-value").textContent = "Unavailable";
+        }
+      }
       for (const id of ["desk-message", "backtest-message", "forward-message"])
-        setMessage(id, error.message, true);
+        setMessage(id, `Could not load the dashboard. ${error.message}. Refresh to retry.`, true);
     }
   }
 
@@ -994,6 +1072,7 @@
     .querySelectorAll(".nav-item")
     .forEach((button) => button.addEventListener("click", () => setView(button.dataset.view)));
   $("refresh-button").addEventListener("click", refresh);
+  $("pair-retry").addEventListener("click", refresh);
   $("queue-search").addEventListener("input", () => state && renderQueue());
   $("queue-status").addEventListener("change", () => state && renderQueue());
   $("orders-search").addEventListener("input", () => state && renderOrders());
@@ -1012,7 +1091,64 @@
       selectedSourceId = $("dataset-select").value;
       renderPairForm();
     });
+  document.querySelectorAll(".pair-picker").forEach((picker) => {
+    const select = picker.querySelector("select");
+    const button = picker.querySelector(".pair-picker-button");
+    const list = picker.querySelector(".pair-picker-list");
+    const enabledOptions = () => [...list.querySelectorAll(".pair-picker-option:not(:disabled)")];
+    const open = (last = false) => {
+      if (button.disabled) return;
+      closePairPickers();
+      list.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      const options = enabledOptions();
+      const selected = options.find((option) => option.getAttribute("aria-selected") === "true");
+      (last ? options.at(-1) : selected || options[0])?.focus();
+    };
+    button.addEventListener("click", () => (list.hidden ? open() : closePairPickers(true)));
+    button.addEventListener("keydown", (event) => {
+      if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        open(event.key === "ArrowUp" || event.key === "End");
+      }
+    });
+    list.addEventListener("click", (event) => {
+      const option = event.target.closest(".pair-picker-option:not(:disabled)");
+      if (!option) return;
+      select.value = select.options[Number(option.dataset.index)].value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      closePairPickers();
+      button.focus();
+    });
+    list.addEventListener("keydown", (event) => {
+      const options = enabledOptions();
+      const index = options.indexOf(document.activeElement);
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closePairPickers(true);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? options.length - 1
+              : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+        options[next]?.focus();
+      } else if (event.key === "Tab") {
+        closePairPickers();
+      }
+    });
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".pair-picker")) closePairPickers();
+  });
+  for (const id of ["dataset-start", "dataset-end"])
+    $(id).addEventListener("input", () => {
+      datasetDatesEdited = true;
+    });
   $("dataset-defaults").addEventListener("click", () => {
+    datasetDatesEdited = false;
     $("dataset-start").value = state.dataset_defaults?.start || "";
     $("dataset-end").value = state.dataset_defaults?.end || "";
   });
@@ -1091,8 +1227,8 @@
       end = $("dataset-end").value;
     const days =
       Math.round((Date.parse(end + "T00:00:00Z") - Date.parse(start + "T00:00:00Z")) / 86400000) + 1;
-    if (!Number.isFinite(days) || days < 1 || days > 90) {
-      setMessage("backtest-message", "Choose an inclusive range of 1–90 New York days.", true);
+    if (!Number.isFinite(days) || days < 1 || days > 91 || end > (state.dataset_defaults?.end || "")) {
+      setMessage("backtest-message", "Choose 1–91 inclusive New York dates through today.", true);
       return;
     }
     const button = $("generate-dataset");

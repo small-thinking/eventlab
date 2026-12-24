@@ -62,6 +62,11 @@ def main():
         "--evidence", type=Path, help="Independent event signals in JSONL for a live desk"
     )
     parser.add_argument("--data-dir", type=Path, default=Path(".local"))
+    parser.add_argument(
+        "--dataset-dir",
+        type=Path,
+        help="Shared local historical library (defaults to <data-dir>/datasets)",
+    )
     parser.add_argument("--name", default="Experiment")
     parser.add_argument("--variant", default="production")
     parser.add_argument(
@@ -154,6 +159,7 @@ def main():
         args.evidence,
         args.batch,
         forward_client=forward_client if args.enable_forward else None,
+        dataset_dir=args.dataset_dir,
     )
     try:
         if args.action == "serve":

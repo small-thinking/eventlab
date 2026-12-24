@@ -46,7 +46,8 @@ def candle(hour, bid="0.40", ask="0.50", volume="30", *, live=False):
     )
 
 
-def test_open_day_lagged_signal_and_predecision_volume():
+def test_open_day_lagged_signal_and_predecision_volume(monkeypatch):
+    monkeypatch.setattr(history.time, "time", lambda: OPEN + 3 * 86400)
     raw = market()
     assert history._eligible(raw, date(2026, 10, 19))
     assert not history._eligible(raw, date(2026, 10, 20))
@@ -161,8 +162,56 @@ def test_failed_network_never_becomes_empty_day(monkeypatch):
     assert done == []
 
 
+def test_current_day_waits_for_observed_decision_candle(monkeypatch):
+    calls = []
+
+    def get(client, path, params=None):
+        calls.append((path, params))
+        if path.endswith("/candlesticks"):
+            return {"ticker": TICKER, "candlesticks": [candle(6), candle(12), candle(13)]}
+        if path == "/markets" and params["event_ticker"] == EVENT:
+            return {"markets": [market()], "cursor": ""}
+        return {"markets": [], "cursor": ""}
+
+    monkeypatch.setattr(history, "_get", get)
+    day = date(2026, 10, 19)
+    monkeypatch.setattr(history.time, "time", lambda: OPEN + 11 * 3600)
+    assert history._day(None, day, 1, {}) is None
+    assert not any(path.endswith("/candlesticks") for path, _ in calls)
+    monkeypatch.setattr(history.time, "time", lambda: OPEN + 12 * 3600)
+    data = history._day(None, day, 1, {})
+    assert next(params for path, params in calls if path.endswith("/candlesticks"))["end_ts"] == (
+        OPEN + 12 * 3600
+    )
+    assert data.snapshots[0].as_of == OPEN + 12 * 3600
+    assert data.snapshots[0].yes_ask == 0.5
+    assert data.evidence[0].available_at == OPEN + 6 * 3600
+    assert data.settlements == []
+
+
+def test_future_settlement_is_never_a_label(monkeypatch):
+    monkeypatch.setattr(history.time, "time", lambda: OPEN + 13 * 3600)
+    assert history._settlement(market(), OPEN + 12 * 3600) is None
+
+
+def test_current_day_omits_unpriced_decision_candle(monkeypatch):
+    monkeypatch.setattr(history.time, "time", lambda: OPEN + 13 * 3600)
+
+    def get(client, path, params=None):
+        if path.endswith("/candlesticks"):
+            return {"ticker": TICKER, "candlesticks": [candle(6), candle(12, ask=None)]}
+        if path == "/markets" and params["event_ticker"] == EVENT:
+            return {"markets": [market()], "cursor": ""}
+        return {"markets": [], "cursor": ""}
+
+    monkeypatch.setattr(history, "_get", get)
+    assert history._day(None, date(2026, 10, 19), 1, {}) is None
+
+
 def test_settlement_refresh_uses_only_market_lookup(monkeypatch):
     from eventlab.dataset import Dataset
+
+    monkeypatch.setattr(history.time, "time", lambda: OPEN + 3 * 86400)
 
     snap, signal = history._build(
         market(status="active", result="", settlement_ts=None), [candle(6), candle(12)]

@@ -214,8 +214,8 @@ def test_ranges_identifiers_permissions_symlinks_and_build_lock(monkeypatch, tmp
     library = DatasetLibrary(tmp_path / "datasets")
     end = yesterday()
     for start, finish in [
-        (end + timedelta(days=1), end + timedelta(days=1)),
-        (end - timedelta(days=90), end),
+        (end + timedelta(days=2), end + timedelta(days=2)),
+        (end - timedelta(days=91), end),
         (end, end - timedelta(days=1)),
     ]:
         with pytest.raises(TaskError):
@@ -263,3 +263,67 @@ def test_cache_uses_ny_open_day_not_event_day():
     _validate_day(archive, opened)
     with pytest.raises(TaskError, match="unrelated"):
         _validate_day(archive, date(2026, 12, 1))
+
+
+def test_today_is_refetched_and_never_cached(monkeypatch, tmp_path):
+    today = datetime.now(NY).date()
+    calls, _ = provider(monkeypatch, empty={today})
+    library = DatasetLibrary(tmp_path / "datasets")
+    yesterday_day = today - timedelta(days=1)
+    first = library.build(yesterday_day, today, "First", lambda *_: None)
+    assert first["provisional_days"] == first["omitted_days"] == 1
+    assert first["empty_days"] == 1
+    assert not (library.days / f"{today.isoformat()}.json").exists()
+    first_data = library.load(first["id"])
+
+    provider(monkeypatch, empty={today})
+    second = library.build(yesterday_day, today, "Second", lambda *_: None)
+    assert second["reused_days"] == 1 and second["fetched_days"] == 1
+    assert len(calls) == 1
+    assert library.load(first["id"]) == first_data
+
+
+def test_91_inclusive_days_are_allowed(monkeypatch, tmp_path):
+    today = datetime.now(NY).date()
+    provider(monkeypatch, empty={today})
+    library = DatasetLibrary(tmp_path / "datasets")
+    meta = library.build(today - timedelta(days=90), today, "Full range", lambda *_: None)
+    assert meta["market_count"] == 90
+    assert meta["fetched_days"] == 91
+    assert meta["omitted_days"] == 1
+
+
+def test_today_rejects_future_market_data(monkeypatch, tmp_path):
+    today = datetime.now(NY).date()
+    future = day_data(today)
+    future_at = int(datetime.now(NY).timestamp()) + 60
+    future = future.model_copy(
+        update={
+            "snapshots": [
+                future.snapshots[0].model_copy(
+                    update={
+                        "created_at": future_at - 60,
+                        "opens_at": future_at - 60,
+                        "as_of": future_at,
+                        "closes_at": future_at + 3600,
+                    }
+                )
+            ]
+        }
+    )
+
+    def fetch_days(days, progress):
+        for day in days:
+            progress(day)
+        return {today: future}
+
+    monkeypatch.setitem(
+        sys.modules,
+        "eventlab.history",
+        types.SimpleNamespace(fetch_days=fetch_days, refresh_settlements=lambda data: data),
+    )
+    library = DatasetLibrary(tmp_path / "datasets")
+    with pytest.raises(TaskError, match="future market data"):
+        library.build(today, today, "Future", lambda *_: None)
+    assert not (library.days / f"{today.isoformat()}.json").exists()
+    assert library.list() == []
