@@ -54,6 +54,7 @@ service-account*.json
 # Private inputs and generated experiment output
 .local/
 data/
+datasets/
 /private/
 /secrets/
 /credentials/

@@ -58,8 +58,11 @@
   let selectedRuns = [null, null];
   let inspectedVariant = "production";
   let inspectorSignature = null;
-  let selectedSourceId = "default";
-  const backtestChallengers = new Set();
+  let selectedSourceId = null;
+  let buildingBatch = null;
+  let selectedPairId = null;
+  let pairDetail = null;
+  let pairRequest = 0;
   const forwardChallengers = new Set();
   let jobsPolling = false;
 
@@ -274,43 +277,79 @@
       parts.push(`${number(extra.length)} configuration change${extra.length === 1 ? "" : "s"}`);
     return parts.join(" · ") || "Matches production";
   }
-  function replaySource() {
-    return (
-      arr(state?.replay_sources).find((source) => source.id === selectedSourceId) ||
-      arr(state?.replay_sources)[0]
-    );
-  }
-  function renderSources() {
-    const sources = arr(state.replay_sources);
-    if (sources.length && !sources.some((source) => source.id === selectedSourceId))
-      selectedSourceId = sources[0].id;
-    $("source-field").hidden = sources.length < 2;
-    $("replay-source").innerHTML = sources
-      .map((source) => `<option value="${esc(source.id)}">${esc(source.label)}</option>`)
+  function renderPairForm() {
+    const variants = arr(state.variants);
+    const names = variants.map((variant) => variant.name);
+    const control = $("control-select");
+    const test = $("test-select");
+    const data = $("dataset-select");
+    let controlName = names.includes(control.value)
+      ? control.value
+      : names.includes("production")
+        ? "production"
+        : names[0];
+    let testName =
+      names.includes(test.value) && test.value !== controlName
+        ? test.value
+        : names.includes("wider_edge") && controlName !== "wider_edge"
+          ? "wider_edge"
+          : names.find((name) => name !== controlName);
+    control.innerHTML = variants
+      .map((variant) => `<option value="${esc(variant.name)}">${esc(variant.name)}</option>`)
       .join("");
-    if (sources.length) $("replay-source").value = selectedSourceId;
-    const source = replaySource();
+    test.innerHTML = variants
+      .map(
+        (variant) =>
+          `<option value="${esc(variant.name)}" ${variant.name === controlName ? "disabled" : ""}>${esc(variant.name)}</option>`,
+      )
+      .join("");
+    control.value = controlName || "";
+    test.value = testName || "";
+    const sources = arr(state.replay_sources);
+    const built = buildingBatch && arr(state.jobs).find((job) => job.batch_id === buildingBatch);
+    if (built?.source_id && sources.some((s) => s.id === built.source_id)) {
+      selectedSourceId = built.source_id;
+      buildingBatch = null;
+      setMessage(
+        "backtest-message",
+        "Dataset selected. " +
+          built.reused_days +
+          " days reused, " +
+          built.fetched_days +
+          " days fetched.",
+      );
+    }
+    if (!sources.some((source) => String(source.id) === String(selectedSourceId)))
+      selectedSourceId = sources.find((s) => s.kind === "historical")?.id || sources[0]?.id || "default";
+    data.innerHTML = sources
+      .map(
+        (source) =>
+          `<option value="${esc(source.id)}">${esc(source.label)} · ${esc(source.kind || "archive")}${source.kind === "historical" ? " · " + esc(source.id.slice(-6)) : ""}</option>`,
+      )
+      .join("");
+    data.value = selectedSourceId;
+    const source = sources.find((item) => String(item.id) === String(selectedSourceId));
     const compatible = arr(source?.compatible);
-    const missing = arr(state.variants)
-      .filter((variant) => !compatible.includes(variant.name))
-      .map((variant) => variant.name);
-    $("source-note").textContent = missing.length
-      ? `Needs a fresh recording: ${missing.join(", ")}.`
-      : "All versions can use this dataset.";
-    $("dataset-label").textContent = source?.label || state.dataset || "ARCHIVE";
-    $("run-backtest").disabled = !!source && !compatible.includes("production");
+    const missing = [controlName, testName].filter((name) => name && !compatible.includes(name));
+    $("pair-form-note").textContent = missing.length
+      ? `${missing.join(" and ")} need${missing.length === 1 ? "s" : ""} a fresh recording for this dataset. Choose compatible strategies or another dataset.`
+      : source?.kind === "historical"
+        ? `${number(source.market_count)} contracts · ${number(source.settled)} settled · ${number(source.no_signal)} without a signal. Earlier quotes supply forecasts. Prompt changes alone have no effect.`
+        : source?.kind === "forward" || (source?.kind === "builtin" && state.backend === "intrinsic")
+          ? "Recorded forward forecasts are reused. No new model calls or live orders. Scores may be pending settlement."
+          : "Stored replay data only. No paid model calls or live orders.";
+    $("run-backtest").disabled = !controlName || !testName || missing.length > 0;
   }
+
   function variantChoices(id, selected, forward = false) {
     const variants = arr(state.variants).filter((variant) => variant.name !== "production");
     const valid = new Set(variants.map((variant) => variant.name));
-    const compatible = forward ? null : new Set(arr(replaySource()?.compatible));
-    for (const name of selected)
-      if (!valid.has(name) || (compatible && !compatible.has(name))) selected.delete(name);
+    for (const name of selected) if (!valid.has(name)) selected.delete(name);
     $(id).innerHTML = variants.length
       ? variants
           .map(
             (variant) =>
-              `<label class="variant-choice ${compatible && !compatible.has(variant.name) ? "unavailable" : ""}"><input type="checkbox" value="${esc(variant.name)}" ${selected.has(variant.name) ? "checked" : ""} ${compatible && !compatible.has(variant.name) ? "disabled" : ""}><span><strong>${esc(variant.name)}</strong><small>${compatible && !compatible.has(variant.name) ? "Needs fresh recording" : esc(variantSummary(variant))}</small></span></label>`,
+              `<label class="variant-choice"><input type="checkbox" value="${esc(variant.name)}" ${selected.has(variant.name) ? "checked" : ""}><span><strong>${esc(variant.name)}</strong><small>${esc(variantSummary(variant))}</small></span></label>`,
           )
           .join("")
       : '<p class="empty-state">No challenger versions are available.</p>';
@@ -356,80 +395,208 @@
   }
 
   function renderJobs() {
-    for (const [kind, panelId, listId] of [
-      ["backtest", "backtest-jobs-panel", "backtest-jobs"],
-      ["forward", "forward-jobs-panel", "forward-jobs"],
-    ]) {
-      const all = arr(state.jobs).filter((job) =>
-        kind === "forward" ? ["forward", "settlement"].includes(job.kind) : job.kind === "backtest",
-      );
-      const active = all.filter((job) => ["running", "queued"].includes(job.status));
-      const batchIds = new Set((active.length ? active : all.slice(0, 1)).map((j) => j.batch_id));
-      const jobs = all.filter((j) => batchIds.has(j.batch_id));
-      $(panelId).querySelector(".eyebrow").textContent = active.length ? "IN PROGRESS" : "LATEST BATCH";
-      const panel = $(panelId);
-      panel.hidden = !jobs.length;
-      const complete = jobs.length && jobs.every((j) => j.status === "completed");
-      panel.classList.toggle("all-done", Boolean(complete));
-      panel.querySelector(".panel-header").hidden = Boolean(complete);
-      const summary = panel.querySelector(".job-summary");
-      summary.hidden = !complete;
-      const open = complete && panel.dataset.expanded === jobs[0].batch_id;
-      $(listId).hidden = complete && !open;
-      summary.setAttribute("aria-expanded", String(Boolean(open)));
-      if (complete) {
-        const noun =
-          jobs[0].kind === "settlement"
-            ? "Settlement check"
-            : jobs.length +
-              " " +
-              (kind === "forward" ? "forecast" : "replay") +
-              (jobs.length === 1 ? "" : "s");
-        summary.innerHTML = `<span>✓ &nbsp; ${esc(jobs[0].name)} · ${noun} completed</span><span>${open ? "Hide" : "Show"} details</span>`;
-        summary.onclick = () => {
-          panel.dataset.expanded = open ? "" : jobs[0].batch_id;
-          renderJobs();
-        };
-      }
-      $(listId).innerHTML = jobs
-        .map((job) => {
-          const progress = Math.max(0, Math.min(100, Number(job.progress || 0)));
-          const elapsed =
-            ["queued", "running"].includes(job.status) && job.created_at
-              ? ` · ${Math.max(0, Math.floor(Date.now() / 1000 - job.created_at))}s elapsed`
-              : "";
-          return `<div class="job-row"><div class="job-top"><div><strong>${esc(job.name || job.variant || job.kind)}</strong><small>${esc(job.variant || job.kind)} · ${esc(job.stage || job.status)}${elapsed}</small></div>${badge(job.status)}</div><div class="job-track" role="progressbar" aria-label="${esc(job.name || job.variant || "Job")}" aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progress}%"></span></div><div class="job-foot"><span>${number(progress)}%</span>${job.error ? `<span class="negative">${esc(job.error)}</span>` : ""}</div></div>`;
-        })
-        .join("");
+    const panelId = "forward-jobs-panel",
+      listId = "forward-jobs";
+    const all = arr(state.jobs).filter((job) => ["forward", "settlement"].includes(job.kind));
+    const active = all.filter((job) => ["running", "queued"].includes(job.status));
+    const batchIds = new Set((active.length ? active : all.slice(0, 1)).map((j) => j.batch_id));
+    const jobs = all.filter((j) => batchIds.has(j.batch_id));
+    $(panelId).querySelector(".eyebrow").textContent = active.length ? "IN PROGRESS" : "LATEST BATCH";
+    const panel = $(panelId);
+    panel.hidden = !jobs.length;
+    const complete = jobs.length && jobs.every((j) => j.status === "completed");
+    panel.classList.toggle("all-done", Boolean(complete));
+    panel.querySelector(".panel-header").hidden = Boolean(complete);
+    const summary = panel.querySelector(".job-summary");
+    summary.hidden = !complete;
+    const open = complete && panel.dataset.expanded === jobs[0].batch_id;
+    $(listId).hidden = complete && !open;
+    summary.setAttribute("aria-expanded", String(Boolean(open)));
+    if (complete) {
+      const noun =
+        jobs[0].kind === "settlement"
+          ? "Settlement check"
+          : jobs.length + " " + "forecast" + (jobs.length === 1 ? "" : "s");
+      summary.innerHTML = `<span>✓ &nbsp; ${esc(jobs[0].name)} · ${noun} completed</span><span>${open ? "Hide" : "Show"} details</span>`;
+      summary.onclick = () => {
+        panel.dataset.expanded = open ? "" : jobs[0].batch_id;
+        renderJobs();
+      };
     }
+    $(listId).innerHTML = jobs
+      .map((job) => {
+        const progress = Math.max(0, Math.min(100, Number(job.progress || 0)));
+        const elapsed =
+          ["queued", "running"].includes(job.status) && job.created_at
+            ? ` · ${Math.max(0, Math.floor(Date.now() / 1000 - job.created_at))}s elapsed`
+            : "";
+        return `<div class="job-row"><div class="job-top"><div><strong>${esc(job.name || job.variant || job.kind)}</strong><small>${esc(job.variant || job.kind)} · ${esc(job.stage || job.status)}${elapsed}</small></div>${badge(job.status)}</div><div class="job-track" role="progressbar" aria-label="${esc(job.name || job.variant || "Job")}" aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progress}%"></span></div><div class="job-foot"><span>${number(progress)}%</span>${job.error ? `<span class="negative">${esc(job.error)}</span>` : ""}</div></div>`;
+      })
+      .join("");
   }
 
-  function renderBatchResults() {
-    const runs = arr(state.runs).filter((run) => !run.kind || run.kind === "backtest");
-    const batches = new Map();
-    runs.forEach((run) => {
-      const key = run.batch_id || `prior-${run.id}`;
-      if (!batches.has(key)) batches.set(key, []);
-      batches.get(key).push(run);
-    });
-    $("batch-results").innerHTML = batches.size
-      ? [...batches.entries()]
-          .map(([id, group]) => {
-            group.sort(
-              (a, b) => Number(b.variant === "production") - Number(a.variant === "production"),
-            );
-            const production = group.find((run) => run.variant === "production") || group[0];
-            const rows = group
-              .map((run) => {
-                const pending =
-                  arr(run.orders).length && !arr(run.orders).some((order) => order.status !== "open");
-                return `<div class="batch-run"><div><strong>${esc(run.variant || run.name || "Run")}</strong><small>${number(run.predictions || 0)} scored · ${number(arr(run.orders).length)} trades · ${esc(run.backend || "offline")}</small></div><span class="${pending ? "muted-cell" : pnlClass(run.pnl)}">${pending ? "Pending" : signedMoney(run.pnl)}</span>${run.id !== production.id ? `<button class="text-button compare-run" type="button" data-prod="${esc(production.id)}" data-run="${esc(run.id)}">Compare ↗</button>` : '<span class="baseline-chip">BASELINE</span>'}</div>`;
-              })
-              .join("");
-            return `<article class="panel batch-card"><div class="batch-head"><div><div class="eyebrow">${esc(dateTime(Math.max(...group.map((run) => Number(run.created_at || 0)))))}</div><h3>${esc((production.batch_id ? production.name?.split(" · ").slice(0, -1).join(" · ") : production.name) || "Replay batch")}</h3></div><span class="dataset-pill">${esc((group[0].dataset || "Archive").split(" @ ")[0])}</span></div>${rows}</article>`;
+  function renderDatasetLibrary() {
+    const defaults = state.dataset_defaults || {};
+    $("dataset-start").max = $("dataset-end").max = defaults.end || "";
+    $("generate-dataset").disabled = arr(state.jobs).some(
+      (j) => j.kind === "dataset" && ["queued", "running"].includes(j.status),
+    );
+    if (!$("dataset-start").value) $("dataset-start").value = defaults.start || "";
+    if (!$("dataset-end").value) $("dataset-end").value = defaults.end || "";
+    const sources = arr(state.replay_sources);
+    $("dataset-list").innerHTML = sources.length
+      ? sources
+          .map(
+            (source) =>
+              `<div class="library-row"><div><strong>${esc(source.label)}</strong><small>${esc(source.kind || "archive")} · ${number(source.market_count)} markets · ${number(source.settled)} settled${source.start && source.end ? ` · ${esc(source.start)} to ${esc(source.end)}` : ""}${source.reused_days != null ? ` · ${number(source.reused_days)} days reused` : ""}${source.fetched_days != null ? ` · ${number(source.fetched_days)} days fetched` : ""}${source.kind === "historical" ? ` · ${number(source.no_signal)} without signal · ${number(source.empty_days)} empty days · ${esc(source.id.slice(-6))}` : ""}</small></div>${source.deletable ? `<button type="button" class="text-button delete-dataset" data-id="${esc(source.id)}" data-label="${esc(source.label)}">Delete</button>` : '<span class="library-keep">BUILT IN</span>'}</div>`,
+          )
+          .join("")
+      : '<p class="empty-state">No datasets available.</p>';
+    const jobs = arr(state.jobs)
+      .filter((job) => job.kind === "dataset" && job.status !== "completed")
+      .slice(0, 5);
+    $("dataset-jobs").innerHTML = jobs
+      .map(
+        (job) =>
+          `<div class="dataset-job"><div><strong>${esc(job.name || "Dataset build")}</strong>${badge(job.status)}</div><small>${esc(job.stage || job.status)} · ${number(job.progress)}%${job.eta_seconds != null ? ` · ETA ${number(job.eta_seconds)}s` : ""}</small><div class="job-track"><span style="width:${Math.max(0, Math.min(100, Number(job.progress || 0)))}%"></span></div>${job.error ? `<small class="negative">${esc(job.error)}</small>` : ""}</div>`,
+      )
+      .join("");
+  }
+
+  function renderBacktestList() {
+    const items = arr(state.backtests);
+    if (!items.some((item) => String(item.id) === String(selectedPairId))) {
+      $("market-search").value = "";
+      $("market-filter").value = "all";
+      selectedPairId = items[0]?.id ?? null;
+      pairDetail = null;
+    }
+    $("backtest-list").innerHTML = items.length
+      ? items
+          .map((item) => {
+            const selected = String(item.id) === String(selectedPairId);
+            const active = ["queued", "running", "pending"].includes(item.status);
+            const progress = active
+              ? `${number(item.progress)}%${item.eta_seconds != null ? ` · ~${number(item.eta_seconds)}s` : ""}`
+              : item.status === "completed"
+                ? "100%"
+                : "—";
+            return `<tr class="backtest-row ${selected ? "selected" : ""}" data-id="${esc(item.id)}" tabindex="0" aria-selected="${selected}"><td class="market-cell"><strong>${esc((item.dataset || item.source_id || "Dataset").split(" / ")[0])}</strong><small>${esc(dateTime(item.created_at))} · ${esc(item.id.slice(-6))}</small></td><td><strong>${esc(item.control)}</strong> <span class="row-arrow">→</span> <strong>${esc(item.test)}</strong></td><td>${badge(item.status)}${active && item.stage ? `<span class="value-sub">${esc(item.stage)}</span>` : ""}${item.error ? `<span class="value-sub negative">${esc(item.error)}</span>` : ""}</td><td class="num ${pnlClass(item.delta_pnl)}">${item.delta_pnl == null ? "—" : signedMoney(item.delta_pnl)}</td><td class="num">${esc(progress)}${active ? `<progress max="100" value="${Number(item.progress) || 0}" aria-label="Replay progress"></progress>` : ""}</td><td class="num">${item.deletable ? `<button class="text-button delete-pair" type="button" data-id="${esc(item.id)}" data-label="${esc(item.name || item.id)}">Delete</button>` : ""}</td></tr>`;
           })
           .join("")
-      : '<div class="panel empty-batches">No replay batches yet. Run production with one or more challengers to begin.</div>';
+      : '<tr><td colspan="6" class="table-empty">No backtests submitted yet.</td></tr>';
+    renderPairResults();
+  }
+
+  function armCard(run, arm, label) {
+    if (!run)
+      return `<div class="pair-arm"><span class="eyebrow">${esc(label)}</span><h3>${esc(arm)}</h3><p>Report unavailable.</p></div>`;
+    const resolved = arr(run.orders).filter((order) => order.status !== "open");
+    const pending = arr(run.orders).length > 0 && !resolved.length;
+    const ret = Number(run.initial) ? Number(run.pnl) / Number(run.initial) : null;
+    return `<div class="pair-arm"><span class="eyebrow">${esc(label)}</span><h3>${esc(arm)}</h3><div class="arm-pnl ${pending ? "muted-cell" : pnlClass(run.pnl)}">${pending ? "Pending" : signedMoney(run.pnl)}</div><small>Realized P&L${pending ? " · settlement pending" : ` · ${(ret * 100).toFixed(3)}% return`}</small><small>Min. edge ${pct(run.min_edge)} · ${esc(run.estimator)} · ${esc(shortId(run.fingerprint))}</small><div class="arm-stats"><span>Equity <strong>${money(run.equity)}</strong></span><span>Cash <strong>${money(run.cash)}</strong></span><span>Open exposure <strong>${money(run.exposure)}</strong></span><span>Trades <strong>${number(arr(run.orders).length)}</strong></span><span>Scored <strong>${number(run.predictions || 0)}</strong></span><span>Brier <strong>${run.brier == null ? "—" : Number(run.brier).toFixed(3)}</strong></span></div></div>`;
+  }
+  function marketArm(arm) {
+    if (!arm) return { forecast: "—", trade: "No trade", pnl: "—" };
+    const forecast = `${arm.probability == null ? "No estimate" : pct(arm.probability) + " YES"} · ${esc(arm.action || "—")}${arm.reason ? `<span class="value-sub" title="${esc(arm.reason)}">${esc(arm.reason)}</span>` : ""}`;
+    const traded = arm.side && Number(arm.quantity);
+    const trade = traded ? `${esc(arm.side)} ${number(arm.quantity)} @ ${pct(arm.price)}` : "No trade";
+    return { forecast, trade, pnl: !traded ? "—" : arm.pnl == null ? "Pending" : signedMoney(arm.pnl) };
+  }
+  function renderMarketRows() {
+    const markets = arr(pairDetail?.markets);
+    const term = $("market-search").value.trim().toLowerCase();
+    const filter = $("market-filter").value;
+    const rows = markets
+      .filter((market) => {
+        const a = market.control,
+          b = market.test;
+        const traded = a.quantity > 0 || b.quantity > 0;
+        if (filter === "different")
+          return (
+            traded &&
+            ["side", "quantity", "price", "cost", "decision_at"].some((key) => a[key] !== b[key])
+          );
+        if (filter === "traded") return traded;
+        if (filter === "none") return !traded;
+        if (filter === "pending") return market.ground_truth == null;
+        return true;
+      })
+      .filter(
+        (market) =>
+          !term ||
+          [market.ticker, market.title, market.event].some((value) =>
+            String(value || "")
+              .toLowerCase()
+              .includes(term),
+          ),
+      );
+    $("market-count").textContent =
+      (term || filter !== "all" ? number(rows.length) + " / " : "") + number(markets.length);
+    $("pair-markets").innerHTML = rows.length
+      ? rows
+          .map((market) => {
+            const control = marketArm(market.control),
+              test = marketArm(market.test);
+            const outcome =
+              market.ground_truth == null ? "Pending" : Number(market.ground_truth) === 1 ? "YES" : "NO";
+            return `<tr><td class="market-cell"><strong>${esc(market.title || market.ticker)}</strong><small>${esc(market.ticker)}</small><span class="outcome ${market.ground_truth == null ? "pending" : ""}">Truth: ${outcome}</span><small>As of ${esc(dateTime(market.as_of))}${market.settled_at ? ` · Settled ${esc(dateTime(market.settled_at))}` : ""}</small></td><td>${control.forecast}</td><td>${control.trade}</td><td class="num ${pnlClass(market.control?.pnl)}">${control.pnl}</td><td>${test.forecast}</td><td>${test.trade}</td><td class="num ${pnlClass(market.test?.pnl)}">${test.pnl}</td><td class="num ${pnlClass(market.delta_pnl)}">${market.delta_pnl == null ? "Pending" : market.control.quantity || market.test.quantity ? signedMoney(market.delta_pnl) : "—"}</td></tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="8" class="table-empty">${markets.length ? "No markets match your search." : "No markets in this report."}</td></tr>`;
+  }
+  function renderPairResults() {
+    const item = arr(state.backtests).find((entry) => String(entry.id) === String(selectedPairId));
+    $("pair-results").hidden = !item;
+    if (!item) return;
+    if ($("pair-summary").dataset.rendered !== String(item.id)) $("pair-summary").dataset.rendered = "";
+    $("pair-results-header").innerHTML =
+      `<div><div class="eyebrow">SELECTED BACKTEST</div><h2>${esc(item.name || "Backtest results")}</h2></div><span class="panel-header-note">${esc(item.dataset)}</span>`;
+    const ready = item.status === "completed";
+    $("pair-status").hidden = ready;
+    $("pair-summary").hidden = !ready || pairDetail?.summary?.id !== item.id;
+    $("pair-assumptions").hidden = $("pair-summary").hidden;
+    $("pair-results").querySelector(".market-panel").hidden = $("pair-summary").hidden;
+    if (!ready) {
+      $("pair-status").textContent =
+        item.error ||
+        `${item.stage || item.status} · ${number(item.progress)}%${item.eta_seconds != null ? ` · ETA ~${number(item.eta_seconds)}s` : ""}`;
+      return;
+    }
+    if (!pairDetail || String(pairDetail.summary?.id) !== String(item.id)) {
+      $("pair-status").hidden = false;
+      $("pair-status").textContent = "Loading the completed report…";
+      loadPair(item.id);
+      return;
+    }
+    $("pair-status").hidden = true;
+    if ($("pair-summary").dataset.rendered === String(item.id)) {
+      renderMarketRows();
+      return;
+    }
+    $("pair-summary").dataset.rendered = String(item.id);
+    const detail = pairDetail;
+    $("pair-summary").innerHTML =
+      `<div class="pair-summary-grid">${armCard(detail.control, item.control, "CONTROL")}${armCard(detail.test, item.test, "TEST")}</div><div class="pair-delta"><span>TEST − CONTROL</span><strong class="${pnlClass(detail.delta_pnl)}">${detail.delta_pnl == null ? "Pending" : signedMoney(detail.delta_pnl)}</strong><span>P&L delta</span><strong class="${pnlClass(detail.delta_return)}">${detail.delta_return == null ? "Pending" : `${Number(detail.delta_return) > 0 ? "+" : ""}${(Number(detail.delta_return) * 100).toFixed(3)} pp`}</strong><span>Return delta</span></div>`;
+    $("pair-summary").innerHTML +=
+      `<section class="panel chart-panel"><div class="panel-header"><h2>Equity at settlement</h2><div class="chart-legend"><span><i class="legend-swatch" style="background:#19835e"></i>${esc(item.control)}</span><span><i class="legend-swatch" style="background:#8dacb1"></i>${esc(item.test)}</span></div></div><div class="chart-wrap">${chartSvg(detail.control, detail.test)}</div></section>`;
+    $("pair-assumptions").innerHTML =
+      arr(detail.assumptions)
+        .map((text) => `<p>${esc(text)}</p>`)
+        .join("") ||
+      "<p>Results describe this dataset only. Unsettled markets have no ground-truth score or realized P&L.</p>";
+    renderMarketRows();
+  }
+  async function loadPair(id) {
+    const token = ++pairRequest;
+    try {
+      const detail = await request(`/api/backtests/${encodeURIComponent(id)}`);
+      if (token !== pairRequest || String(selectedPairId) !== String(id)) return;
+      pairDetail = detail;
+      renderPairResults();
+    } catch (error) {
+      if (token === pairRequest) setMessage("backtest-message", error.message, true);
+    }
   }
 
   function renderForwardHistory() {
@@ -470,11 +637,6 @@
       $(id).disabled = !runs.length;
       if (selectedRuns[index] != null) $(id).value = String(selectedRuns[index]);
     }
-    $("sample-note").textContent = replaySource()?.synthetic
-      ? "Synthetic data. No model calls. Changing prompts alone cannot change offline signal estimates."
-      : selectedSourceId !== "default" || state.backend === "intrinsic"
-        ? "Uses only compatible recorded forecasts. No new model calls. Results remain provisional until markets settle."
-        : "Offline archived replay makes no paid calls. Prompt-only edits do not change offline signal forecasts.";
   }
 
   function resultCard(run, label) {
@@ -544,7 +706,11 @@
         (curve, i) =>
           `<polyline points="${curve
             .filter((p) => Number.isFinite(Number(p.time)) && Number.isFinite(Number(p.equity)))
-            .map((p) => `${x(p.time).toFixed(1)},${y(p.equity).toFixed(1)}`)
+            .map(
+              (p, i, all) =>
+                (i ? `${x(p.time).toFixed(1)},${y(all[i - 1].equity).toFixed(1)} ` : "") +
+                `${x(p.time).toFixed(1)},${y(p.equity).toFixed(1)}`,
+            )
             .join(
               " ",
             )}" fill="none" stroke="${i ? "#8dacb1" : "#19835e"}" stroke-width="${i ? 2 : 2.5}" stroke-linecap="round" stroke-linejoin="round"/>`,
@@ -733,12 +899,12 @@
     renderDecision();
     renderPositions();
     renderOrders();
-    renderSources();
-    variantChoices("backtest-variants", backtestChallengers);
+    renderPairForm();
+    renderDatasetLibrary();
     variantChoices("forward-variants", forwardChallengers, true);
     renderInspector();
     renderRunSelectors();
-    renderBatchResults();
+    renderBacktestList();
     renderForwardHistory();
     renderJobs();
     renderComparison();
@@ -786,7 +952,10 @@
       const before = new Map(arr(state.jobs).map((job) => [String(job.id), job.status]));
       const result = await request("/api/jobs");
       state.jobs = arr(result.jobs);
+      if (Array.isArray(result.backtests)) state.backtests = result.backtests;
       renderJobs();
+      renderDatasetLibrary();
+      renderBacktestList();
       if (
         state.jobs.some(
           (job) =>
@@ -795,17 +964,15 @@
         )
       ) {
         await refresh();
-        for (const kind of ["backtest", "forward"]) {
-          const jobs = state.jobs.filter((j) =>
-            kind === "backtest" ? j.kind === "backtest" : j.kind !== "backtest",
+        const failed = state.jobs.find(
+          (job) => job.error && !["failed", "interrupted"].includes(before.get(String(job.id))),
+        );
+        if (failed)
+          setMessage(
+            ["dataset", "backtest"].includes(failed.kind) ? "backtest-message" : "forward-message",
+            failed.error,
+            true,
           );
-          if (jobs.length && !jobs.some((j) => ["queued", "running"].includes(j.status))) {
-            const group = jobs.filter((j) => j.batch_id === jobs[0].batch_id);
-            const failed = group.find((j) => j.error);
-            const target = kind === "backtest" ? "backtest-message" : "forward-message";
-            setMessage(target, failed?.error || "", !!failed);
-          }
-        }
       }
     } catch (error) {
       setMessage("backtest-message", `Job polling: ${error.message}`, true);
@@ -819,7 +986,8 @@
     setView("backtests");
     renderRunSelectors();
     renderComparison();
-    document.querySelector(".compare-toolbar").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("forward-comparison").open = true;
+    $("forward-comparison").scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   document
@@ -839,23 +1007,120 @@
     inspectorSignature = null;
     renderInspector();
   });
-  $("replay-source").addEventListener("change", (event) => {
-    selectedSourceId = event.target.value;
-    renderSources();
-    variantChoices("backtest-variants", backtestChallengers);
-    renderRunSelectors();
-  });
-  for (const [id, selected, forward] of [
-    ["backtest-variants", backtestChallengers, false],
-    ["forward-variants", forwardChallengers, true],
-  ]) {
-    $(id).addEventListener("change", (event) => {
-      if (event.target.type !== "checkbox") return;
-      event.target.checked ? selected.add(event.target.value) : selected.delete(event.target.value);
-      if (forward)
-        $("start-forward").disabled = !state.forward_enabled || selected.size < 1 || selected.size > 5;
+  for (const id of ["control-select", "test-select", "dataset-select"])
+    $(id).addEventListener("change", () => {
+      selectedSourceId = $("dataset-select").value;
+      renderPairForm();
     });
-  }
+  $("dataset-defaults").addEventListener("click", () => {
+    $("dataset-start").value = state.dataset_defaults?.start || "";
+    $("dataset-end").value = state.dataset_defaults?.end || "";
+  });
+  $("forward-variants").addEventListener("change", (event) => {
+    if (event.target.type !== "checkbox") return;
+    event.target.checked
+      ? forwardChallengers.add(event.target.value)
+      : forwardChallengers.delete(event.target.value);
+    $("start-forward").disabled =
+      !state.forward_enabled || forwardChallengers.size < 1 || forwardChallengers.size > 5;
+  });
+  $("market-search").addEventListener("input", renderMarketRows);
+  $("market-filter").addEventListener("change", renderMarketRows);
+  $("backtest-list").addEventListener("click", async (event) => {
+    const deletion = event.target.closest(".delete-pair");
+    if (deletion) {
+      if (!confirm(`Delete backtest “${deletion.dataset.label}” and its reports?`)) return;
+      try {
+        await request(`/api/backtests/${encodeURIComponent(deletion.dataset.id)}/delete`, {
+          method: "POST",
+          body: "{}",
+        });
+        if (String(selectedPairId) === deletion.dataset.id) {
+          selectedPairId = null;
+          pairDetail = null;
+        }
+        await refresh();
+        setMessage("backtest-message", "Backtest deleted.");
+      } catch (error) {
+        setMessage("backtest-message", error.message, true);
+      }
+      return;
+    }
+    const row = event.target.closest(".backtest-row");
+    if (!row) return;
+    $("market-search").value = "";
+    $("market-filter").value = "all";
+    selectedPairId = row.dataset.id;
+    pairDetail = null;
+    pairRequest++;
+    renderBacktestList();
+    $("pair-results").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  $("backtest-list").addEventListener("keydown", (event) => {
+    if (
+      (event.key === "Enter" || event.key === " ") &&
+      event.target.classList.contains("backtest-row")
+    ) {
+      event.preventDefault();
+      event.target.click();
+    }
+  });
+  $("dataset-list").addEventListener("click", async (event) => {
+    const button = event.target.closest(".delete-dataset");
+    if (
+      !button ||
+      !confirm(
+        `Delete dataset “${button.dataset.label}”? Saved reports and the daily cache will remain.`,
+      )
+    )
+      return;
+    try {
+      await request(`/api/datasets/${encodeURIComponent(button.dataset.id)}/delete`, {
+        method: "POST",
+        body: "{}",
+      });
+      await refresh();
+      setMessage("backtest-message", "Dataset deleted.");
+    } catch (error) {
+      setMessage("backtest-message", error.message, true);
+    }
+  });
+  $("dataset-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const start = $("dataset-start").value,
+      end = $("dataset-end").value;
+    const days =
+      Math.round((Date.parse(end + "T00:00:00Z") - Date.parse(start + "T00:00:00Z")) / 86400000) + 1;
+    if (!Number.isFinite(days) || days < 1 || days > 90) {
+      setMessage("backtest-message", "Choose an inclusive range of 1–90 New York days.", true);
+      return;
+    }
+    const button = $("generate-dataset");
+    button.disabled = true;
+    button.textContent = "Starting…";
+    try {
+      const result = await request("/api/datasets", {
+        method: "POST",
+        body: JSON.stringify({
+          ...($("dataset-name").value.trim() ? { name: $("dataset-name").value.trim() } : {}),
+          start,
+          end,
+        }),
+      });
+      attachJobs(result);
+      buildingBatch = result.batch_id;
+      $("dataset-library").open = true;
+      setMessage("backtest-message", "Building the dataset locally. Cached days will be reused.");
+      await refresh();
+    } catch (error) {
+      setMessage("backtest-message", error.message, true);
+    } finally {
+      button.disabled = arr(state.jobs).some(
+        (j) => j.kind === "dataset" && ["queued", "running"].includes(j.status),
+      );
+      button.textContent = "Generate dataset";
+    }
+  });
   $("variant-a").addEventListener("change", (event) => {
     selectedRuns[0] = event.target.value;
     renderComparison();
@@ -863,10 +1128,6 @@
   $("variant-b").addEventListener("change", (event) => {
     selectedRuns[1] = event.target.value;
     renderComparison();
-  });
-  $("batch-results").addEventListener("click", (event) => {
-    const button = event.target.closest(".compare-run");
-    if (button) showComparison(button.dataset.prod, button.dataset.run);
   });
   $("forward-history").addEventListener("click", async (event) => {
     const compare = event.target.closest(".compare-forward");
@@ -920,50 +1181,46 @@
   });
   $("backtest-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const button = $("run-backtest");
-    button.disabled = true;
-    button.querySelector("span").textContent = "Queueing…";
-    const edgeRaw = $("min-edge").value.trim();
-    const min_edge = edgeRaw ? Number(edgeRaw) : null;
-    const estimator = $("estimator").value || null;
-    const cutoff = $("cutoff").value ? Date.parse($("cutoff").value + "Z") / 1000 : null;
-    if (replaySource() && !arr(replaySource().compatible).includes("production")) {
-      setMessage("backtest-message", "Production needs a fresh recording for this dataset.", true);
-      button.querySelector("span").textContent = "Run batch";
-      return;
-    }
+    const control = $("control-select").value,
+      test = $("test-select").value,
+      source_id = $("dataset-select").value;
+    const source = arr(state.replay_sources).find((item) => String(item.id) === source_id);
     if (
-      (min_edge != null && (!Number.isFinite(min_edge) || min_edge < 0 || min_edge > 1)) ||
-      (cutoff != null && !Number.isFinite(cutoff))
+      !control ||
+      !test ||
+      control === test ||
+      !arr(source?.compatible).includes(control) ||
+      !arr(source?.compatible).includes(test)
     ) {
-      setMessage("backtest-message", "Check the optional edge and cutoff values.", true);
-      button.disabled = false;
-      button.querySelector("span").textContent = "Run batch";
-      return;
-    }
-    try {
-      const result = await request("/api/backtests/batch", {
-        method: "POST",
-        body: JSON.stringify({
-          ...($("run-name").value.trim() ? { name: $("run-name").value.trim() } : {}),
-          variants: [...backtestChallengers],
-          source_id: selectedSourceId,
-          cutoff,
-          min_edge,
-          estimator,
-        }),
-      });
-      attachJobs(result);
       setMessage(
         "backtest-message",
-        `${number(arr(result.jobs).length)} replay job${arr(result.jobs).length === 1 ? "" : "s"} queued. Production is included. Progress appears below.`,
+        "Choose two distinct strategies compatible with this dataset.",
+        true,
       );
-      $("backtest-jobs-panel").scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    const button = $("run-backtest");
+    button.disabled = true;
+    button.querySelector("span").textContent = "Starting…";
+    try {
+      const result = await request("/api/backtests/pair", {
+        method: "POST",
+        body: JSON.stringify({ control, test, source_id }),
+      });
+      attachJobs(result);
+      await refresh();
+      $("market-search").value = "";
+      $("market-filter").value = "all";
+      selectedPairId = result.batch_id;
+      pairDetail = null;
+      renderBacktestList();
+      setMessage("backtest-message", "Backtest submitted. Progress appears in the run list below.");
+      $("backtest-list").scrollIntoView({ behavior: "smooth", block: "start" });
     } catch (error) {
       setMessage("backtest-message", error.message, true);
     } finally {
-      button.disabled = !!replaySource() && !arr(replaySource().compatible).includes("production");
-      button.querySelector("span").textContent = "Run batch";
+      renderPairForm();
+      button.querySelector("span").textContent = "Start backtest";
     }
   });
   $("forward-form").addEventListener("submit", async (event) => {

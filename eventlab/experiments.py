@@ -111,6 +111,10 @@ class Experiments:
                 label=label,
                 compatible=compatible,
                 synthetic=data.snapshots[0].venue == "sample",
+                kind="builtin" if identifier == "default" else "forward",
+                deletable=False,
+                market_count=len({m.ticker for m in data.snapshots}),
+                settled=len(data.settlements),
             )
 
         return [describe("default", self.desk.data.label)] + [

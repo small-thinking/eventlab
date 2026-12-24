@@ -1928,3 +1928,424 @@ code {
     gap: 8px;
   }
 }
+
+/* Simplified pair backtests */
+.pair-composer {
+  margin-bottom: 12px;
+}
+.pair-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.8fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: 0 22px 15px;
+}
+.pair-form .field label {
+  font-size: 11px;
+  color: #60776a;
+}
+.pair-form .field select {
+  height: 42px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.pair-form .primary-button {
+  height: 42px;
+  padding-inline: 17px;
+}
+.pair-form-note {
+  margin: 0;
+  padding: 12px 22px 16px;
+  border-top: 1px solid var(--line-soft);
+  color: #728779;
+  font-size: 12px;
+}
+.utility-details {
+  margin-bottom: 10px;
+  overflow: hidden;
+}
+.utility-details > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 16px 20px;
+  cursor: pointer;
+}
+.utility-details > summary::-webkit-details-marker {
+  display: none;
+}
+.utility-details > summary > span:first-child {
+  display: grid;
+  gap: 3px;
+}
+.utility-details > summary strong {
+  font:
+    normal 19px Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+}
+.utility-toggle {
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.utility-details[open] .utility-toggle {
+  font-size: 0;
+}
+.utility-details[open] .utility-toggle:after {
+  content: "Close ↑";
+  font-size: 11px;
+}
+.utility-body {
+  border-top: 1px solid var(--line);
+  padding: 17px 20px 19px;
+}
+.utility-body > .form-hint {
+  margin: 0 0 15px;
+  font-size: 12px;
+}
+.utility-body > .field {
+  max-width: 340px;
+}
+.dataset-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(130px, 1fr) minmax(130px, 1fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+.dataset-form .secondary-button {
+  height: 39px;
+  white-space: nowrap;
+}
+.dataset-list {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.library-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.library-row strong {
+  display: block;
+  font-size: 12px;
+  color: #3f5948;
+}
+.library-row small {
+  display: block;
+  font-size: 11px;
+  color: #849789;
+  margin-top: 3px;
+}
+.library-keep {
+  font-size: 9px;
+  color: #9eae9e;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.dataset-jobs:empty {
+  display: none;
+}
+.dataset-jobs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 15px;
+}
+.dataset-job {
+  background: #f4f8f3;
+  border: 1px solid #e2eee2;
+  border-radius: 7px;
+  padding: 11px;
+}
+.dataset-job > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+.dataset-job strong {
+  font-size: 12px;
+}
+.dataset-job small {
+  display: block;
+  font-size: 11px;
+  color: #7e9182;
+  margin-top: 4px;
+}
+.run-list-panel .table-scroll {
+  max-height: 420px;
+}
+.run-list-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.run-list-panel {
+  margin-top: 0;
+}
+.run-list-table {
+  min-width: 790px !important;
+}
+.run-list-table tr.backtest-row {
+  cursor: pointer;
+}
+.run-list-table tr.backtest-row:hover {
+  background: #f7faf6;
+}
+.run-list-table tr.backtest-row.selected {
+  background: #eef7ef;
+}
+.run-list-table tr.backtest-row.selected td:first-child {
+  box-shadow: inset 3px 0 0 var(--green);
+}
+.run-list-table td {
+  font-size: 12px;
+}
+.run-list-table td:nth-child(2) {
+  white-space: nowrap;
+}
+.row-arrow {
+  color: #9fb0a4;
+  margin: 0 5px;
+}
+.pair-results {
+  margin-top: 27px;
+}
+.pair-results > .results-heading {
+  margin-top: 0;
+}
+.pair-results > .results-heading h2 {
+  font-size: 28px;
+}
+.pair-results > .results-heading .panel-header-note {
+  max-width: 50%;
+  overflow-wrap: anywhere;
+}
+.pair-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 11px;
+}
+.pair-arm {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  padding: 20px;
+  min-width: 0;
+}
+.pair-arm h3 {
+  font:
+    normal 24px Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  margin: 5px 0 13px;
+}
+.arm-pnl {
+  font-size: 31px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+.pair-arm > small {
+  display: block;
+  color: #819486;
+  font-size: 11px;
+  margin-top: 5px;
+}
+.arm-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.arm-stats span {
+  display: block;
+  color: #8ca092;
+  font-size: 10px;
+}
+.arm-stats strong {
+  display: block;
+  color: #3f5f48;
+  font-size: 13px;
+  margin-top: 2px;
+}
+.pair-delta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  background: #eaf4ec;
+  border: 1px solid #d1e7d4;
+  border-radius: 8px;
+  padding: 13px 16px;
+  margin: 11px 0 12px;
+  color: #557764;
+}
+.pair-delta span:first-child {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #659070;
+  margin-right: auto;
+}
+.pair-delta span:not(:first-child) {
+  font-size: 11px;
+  color: #7f9b84;
+}
+.pair-delta strong {
+  font-size: 18px;
+  color: var(--green-dark);
+}
+.assumptions {
+  color: #7f9184;
+  font-size: 11px;
+  line-height: 1.55;
+  margin: 11px 0 15px;
+}
+.assumptions p {
+  margin: 3px 0;
+}
+.market-panel .panel-header {
+  align-items: end;
+}
+.market-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.market-tools select {
+  background: var(--surface);
+  color: var(--ink);
+}
+.backtest-row progress {
+  display: block;
+  margin: 6px 0 0 auto;
+  accent-color: var(--green);
+  width: 90px;
+  height: 6px;
+}
+.market-panel .table-scroll {
+  max-height: 75vh;
+}
+.market-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.market-panel input[type="search"],
+.market-tools select {
+  height: 36px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+.market-table {
+  min-width: 962px !important;
+}
+.market-table th,
+.market-table td {
+  padding: 12px 9px;
+}
+.market-table td {
+  font-size: 12px;
+  min-width: 83px;
+}
+.market-table .market-cell {
+  min-width: 208px;
+}
+.market-table td .value-sub {
+  max-width: 165px;
+  max-height: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+}
+.outcome {
+  display: inline-block;
+  color: var(--green);
+  font-size: 10px;
+  font-weight: 800;
+  margin-top: 6px;
+}
+.outcome.pending {
+  color: var(--amber);
+}
+#forward-comparison {
+  margin-top: 12px;
+}
+#forward-comparison .compare-selects {
+  max-width: none;
+  width: min(600px, 100%);
+  margin-bottom: 16px;
+}
+#forward-comparison .utility-body > .panel {
+  margin-top: 13px;
+}
+@media (max-width: 1050px) {
+  .pair-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pair-form .primary-button {
+    width: 100%;
+  }
+  .dataset-form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dataset-form .secondary-button {
+    width: 100%;
+  }
+}
+@media (max-width: 680px) {
+  .pair-form {
+    grid-template-columns: 1fr;
+    padding: 0 15px 14px;
+  }
+  .pair-form-note {
+    padding: 11px 15px 14px;
+  }
+  .utility-details > summary {
+    padding: 14px 15px;
+  }
+  .utility-body {
+    padding: 14px 15px;
+  }
+  .dataset-form {
+    grid-template-columns: 1fr;
+  }
+  .dataset-jobs,
+  .pair-summary-grid {
+    grid-template-columns: 1fr;
+  }
+  .arm-stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .pair-delta span:first-child {
+    width: 100%;
+  }
+  .pair-results > .results-heading .panel-header-note {
+    display: none;
+  }
+  .market-panel .panel-header {
+    display: block;
+  }
+  .market-tools {
+    margin-top: 12px;
+  }
+  .market-panel input[type="search"] {
+    flex: 1;
+  }
+}

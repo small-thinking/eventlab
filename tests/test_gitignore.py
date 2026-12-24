@@ -58,6 +58,8 @@ def ignored(repo, path):
         "service-account-prod.json",
         ".local/trial.json",
         "data/signals.jsonl",
+        "datasets/nyc.json",
+        "custom/datasets/cache/2026-12-01.json",
         "outputs/report.json",
         "runs/run-1.json",
         "artifacts/result.json",

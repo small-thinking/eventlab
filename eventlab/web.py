@@ -43,6 +43,18 @@ class Batch(Experiment):
     min_edge: float | None = Field(None, ge=0, le=1)
 
 
+class Pair(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    control: Strategy = "production"
+    test: Strategy
+    source_id: str = Field(pattern=r"^(default|(?:hist-)?[a-f0-9]{32})$")
+
+
+class BuildDataset(Experiment):
+    start: Day
+    end: Day
+
+
 class Forward(Experiment):
     date: Day
     variants: list[Strategy] = Field(min_length=1, max_length=5)
@@ -162,7 +174,57 @@ def create_app(desk: Desk, interval=0, settle_interval=0):
 
     @app.get("/api/jobs")
     def jobs():
-        return {"jobs": desk.lab.jobs.list()}
+        return {"jobs": desk.lab.jobs.list(), "backtests": desk.comparisons.list()}
+
+    @app.post("/api/datasets", status_code=202)
+    def build(body: BuildDataset):
+        if body.end >= datetime.now(NY).date() or not 0 <= (body.end - body.start).days < 90:
+            raise HTTPException(422, "Choose 1 to 90 complete days through yesterday in New York.")
+        title = body.name.strip() or f"NYC high · {body.start} – {body.end}"
+
+        def work(group):
+            job = group[0]
+
+            def progress(percent, stage):
+                desk.lab.jobs.progress(job, min(percent, 99), stage)
+
+            progress(1, "Checking local data")
+            meta = desk.library.build(body.start, body.end, title, progress)
+            with desk.lab.jobs.lock, desk.lab.jobs.db:
+                job.update(
+                    source_id=meta["id"],
+                    reused_days=meta["reused_days"],
+                    fetched_days=meta["fetched_days"],
+                )
+                desk.lab.jobs.complete(job)
+
+        return submit(
+            desk.lab.jobs.submit, kind="dataset", name=title, variants=["KXHIGHNY"], work=work
+        )
+
+    @app.post("/api/datasets/{identifier}/delete")
+    def delete_dataset(identifier: str):
+        if not identifier.startswith("hist-"):
+            raise HTTPException(
+                422, "Built-in and forward experiment sources cannot be deleted here."
+            )
+        submit(desk.library.delete, identifier=identifier)
+        return {"deleted": identifier}
+
+    @app.post("/api/backtests/pair", status_code=202)
+    def pair(body: Pair):
+        return submit(desk.comparisons.submit, **body.model_dump())
+
+    @app.get("/api/backtests/{identifier}")
+    def detail(identifier: str):
+        try:
+            return desk.comparisons.detail(identifier)
+        except TaskError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/backtests/{identifier}/delete")
+    def delete_pair(identifier: str):
+        return submit(desk.comparisons.delete, identifier=identifier)
 
     @app.post("/api/backtests/batch", status_code=202)
     def batch(body: Batch):

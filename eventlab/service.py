@@ -8,10 +8,12 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .comparisons import Comparisons
 from .dataset import HOUR, START, load, sample
 from .engine import Engine
 from .experiments import Experiments, policy_for, select_recording, study_summary
 from .intrinsic import NY, read_sets
+from .library import DatasetLibrary
 from .reasoning import build_pipeline
 from .replay import Replay, evidence_reader, run, settle_frozen
 from .store import Store
@@ -87,6 +89,8 @@ class Desk:
             self.engine = Engine(self.s, pipeline, policy, live=True)
 
         self.lab = Experiments(self, stem.with_suffix(".sqlite"), forward_client)
+        self.library = DatasetLibrary(folder / "datasets")
+        self.comparisons = Comparisons(self.lab, self.library)
 
     def close(self):
         self.lab.jobs.close()
@@ -194,6 +198,8 @@ class Desk:
                     by_id[run_id].update(kind="forward", batch_id=study["id"])
         return dict(
             jobs=self.lab.jobs.list(),
+            backtests=self.comparisons.list(),
+            dataset_defaults=dataset_defaults(),
             forward_tests=studies,
             forward_enabled=self.lab.client_factory is not None,
             tomorrow=(datetime.now(NY).date() + timedelta(days=1)).isoformat(),
@@ -201,7 +207,8 @@ class Desk:
             backend=self.backend,
             dataset=self.data.label,
             variants=[dict(v.snapshot(), prompt_sources=prompt_sources(v)) for v in variants],
-            replay_sources=self.lab.sources(studies, variants),
+            replay_sources=self.lab.sources(studies, variants)
+            + [dict(m, compatible=[v.name for v in variants]) for m in self.library.list()],
             forecast_sets=[
                 dict(
                     r.describe(self.data),
@@ -227,3 +234,10 @@ class Desk:
             return self.state()
         finally:
             self.guard.release()
+
+
+def dataset_defaults():
+    today = datetime.now(NY).date()
+    return dict(
+        start=(today - timedelta(days=30)).isoformat(), end=(today - timedelta(days=1)).isoformat()
+    )

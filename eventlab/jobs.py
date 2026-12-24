@@ -33,11 +33,13 @@ class Jobs:
                 WHERE json_extract(body,'$.status') IN ('queued','running')
             """)
         self.replays = ThreadPoolExecutor(max_workers=3, thread_name_prefix="replay")
+        self.imports = ThreadPoolExecutor(max_workers=1, thread_name_prefix="history")
         self.live = ThreadPoolExecutor(max_workers=1, thread_name_prefix="forward")
 
     def close(self):
         self.replays.shutdown(wait=True)
         self.live.shutdown(wait=True)
+        self.imports.shutdown(wait=True)
         self.db.close()
 
     def list(self):
@@ -60,7 +62,8 @@ class Jobs:
         if job["progress"] == percent and job["stage"] == stage:
             return
         with self.lock, self.db:
-            self._save(job, status="running", progress=percent, stage=stage)
+            started = job.get("started_at") or time.time()
+            self._save(job, status="running", progress=percent, stage=stage, started_at=started)
 
     def complete(self, job, report=None, *, run_id=None):
         """Caller holds the write transaction for the report and its completion marker."""
@@ -68,7 +71,14 @@ class Jobs:
             run_id = self.db.execute(
                 "INSERT INTO runs(result) VALUES(?)", (encode(report),)
             ).lastrowid
-        self._save(job, status="completed", progress=100, stage="Completed", run_id=run_id)
+        self._save(
+            job,
+            status="completed",
+            progress=100,
+            stage="Completed",
+            run_id=run_id,
+            finished_at=time.time(),
+        )
         return run_id
 
     def _perform(self, work, group):
@@ -85,7 +95,7 @@ class Jobs:
                 for job in group:
                     self._save(job, status="failed", stage="Failed", error=error, run_id=None)
 
-    def submit(self, kind, name, variants, work):
+    def submit(self, kind, name, variants, work, *, register=None):
         batch_id = uuid.uuid4().hex
         created = int(time.time())
         jobs = [
@@ -109,15 +119,19 @@ class Jobs:
             if len(active) + len(jobs) > 48:
                 raise BlockingIOError("Too many pending jobs. Wait for the current batch.")
             if kind != "backtest" and any(j["kind"] == kind for j in active):
-                raise BlockingIOError("A forward operation of this kind is in progress.")
+                raise BlockingIOError(f"A {kind} operation is already in progress.")
             with self.db:
                 self.db.executemany(
                     "INSERT INTO experiment_jobs VALUES(?,?)", [(j["id"], encode(j)) for j in jobs]
                 )
+                if register:
+                    register(self.db, jobs[0])
             initial = [j.copy() for j in jobs]
             if kind == "backtest":
                 for j in jobs:
                     self.replays.submit(self._perform, work, [j])
+            elif kind == "dataset":
+                self.imports.submit(self._perform, work, jobs)
             else:
                 # Keep the experimental arms together so each sees identical quotes.
                 self.live.submit(self._perform, work, jobs)

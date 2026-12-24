@@ -227,172 +227,229 @@
         <section id="backtests-view" class="view" aria-labelledby="backtests-title">
           <div class="page-heading">
             <div>
-              <div class="eyebrow">STRATEGY LAB / ARCHIVED EVIDENCE</div>
+              <div class="eyebrow">STRATEGY LAB / REPLAY</div>
               <h1 id="backtests-title">Backtests<span class="heading-period">.</span></h1>
               <p class="lede">
-                Run production and several challengers on the same archive, then compare their decisions.
+                Replay two strategies on the same data, then compare returns and individual decisions.
               </p>
             </div>
           </div>
           <div id="backtest-message" class="message" role="status" hidden></div>
-          <section id="backtest-jobs-panel" class="panel jobs-panel" hidden>
+          <section class="panel pair-composer">
             <div class="panel-header">
               <div>
-                <div class="eyebrow">IN PROGRESS</div>
-                <h2>Replay jobs</h2>
+                <div class="eyebrow">NEW COMPARISON</div>
+                <h2>Choose strategies and data</h2>
               </div>
-              <span class="panel-header-note">Updates automatically</span>
+              <span class="dataset-pill">PAPER REPLAY</span>
             </div>
-            <button class="job-summary" aria-controls="backtest-jobs" type="button" hidden></button>
-            <div id="backtest-jobs" class="jobs-list"></div>
-          </section>
-          <div class="lab-grid">
-            <section class="panel composer-panel">
-              <div class="panel-header">
-                <div>
-                  <div class="eyebrow">01 / SETUP</div>
-                  <h2>New replay batch</h2>
-                </div>
-                <span id="dataset-label" class="dataset-pill">DATASET</span>
+            <form id="backtest-form" class="pair-form">
+              <div class="field">
+                <label for="control-select">CONTROL</label
+                ><select id="control-select" required></select>
               </div>
-              <form id="backtest-form" class="composer-form">
+              <div class="field">
+                <label for="test-select">TEST</label
+                ><select id="test-select" required></select>
+              </div>
+              <div class="field">
+                <label for="dataset-select">DATASET</label
+                ><select id="dataset-select" required></select>
+              </div>
+              <button id="run-backtest" class="primary-button" type="submit">
+                <span>Start backtest</span><span aria-hidden="true">↗</span>
+              </button>
+            </form>
+            <p id="pair-form-note" class="pair-form-note">
+              Backtests use stored data. No paid model calls or live orders.
+            </p>
+          </section>
+          <details id="dataset-library" class="panel utility-details">
+            <summary>
+              <span
+                ><span class="eyebrow">DATA MANAGEMENT</span
+                ><strong>Dataset library · Create or delete</strong></span
+              ><span class="utility-toggle">Open ↗</span>
+            </summary>
+            <div class="utility-body">
+              <p class="form-hint">
+                Choose 1–90 completed New York opening days for Kalshi NYC high temperature (KXHIGHNY).
+                Cached days are reused. Rebuild a range to include later settlements.
+              </p>
+              <form id="dataset-form" class="dataset-form">
                 <div class="field">
-                  <label for="run-name">RUN NAME <span class="optional">OPTIONAL</span></label
+                  <label for="dataset-name">DATASET NAME <span class="optional">OPTIONAL</span></label
                   ><input
-                    id="run-name"
+                    id="dataset-name"
                     type="text"
                     maxlength="80"
-                    placeholder="Auto-named if left blank"
+                    placeholder="Auto-named from dates"
                   />
                 </div>
-                <div id="source-field" class="field source-field" hidden>
-                  <label for="replay-source">REPLAY DATASET</label
-                  ><select id="replay-source"></select>
-                  <p id="source-note" class="form-hint"></p>
-                </div>
-                <div class="form-section-title">
-                  Production baseline <span class="baseline-chip">ALWAYS INCLUDED</span>
-                </div>
-                <p class="form-hint">
-                  Select up to 24 challengers. Each version receives its own replay job.
-                </p>
-                <div id="backtest-variants" class="variant-choices"></div>
-                <details class="advanced-options">
-                  <summary>Manual overrides &amp; cutoff <span>Optional</span></summary>
-                  <div class="advanced-grid">
-                    <div class="field">
-                      <label for="min-edge">MINIMUM EDGE</label
-                      ><input
-                        id="min-edge"
-                        type="number"
-                        min="0"
-                        max="1"
-                        step="0.005"
-                        placeholder="Use version setting"
-                      />
-                    </div>
-                    <div class="field">
-                      <label for="estimator">PROBABILITY ADJUSTMENT</label
-                      ><select id="estimator">
-                        <option value="">Use version setting</option>
-                        <option value="mean">Use raw probability</option>
-                        <option value="shrink">Shrink toward 50%</option>
-                      </select>
-                    </div>
-                    <div class="field">
-                      <label for="cutoff">DECISION CUTOFF · UTC</label
-                      ><input id="cutoff" type="datetime-local" step="1" />
-                    </div>
-                  </div>
-                  <p class="form-hint">
-                    Overrides apply to challengers only. Later outcomes are used for settlement and
-                    scoring.
-                  </p>
-                </details>
-                <div class="run-action">
-                  <button id="run-backtest" class="primary-button" type="submit">
-                    <span>Run batch</span><span aria-hidden="true">↗</span>
-                  </button>
-                  <p id="sample-note">Archived replay makes no paid model calls.</p>
-                </div>
-              </form>
-            </section>
-            <section class="panel inspector-panel">
-              <div class="panel-header">
-                <div>
-                  <div class="eyebrow">02 / INSPECT</div>
-                  <h2>Strategy version</h2>
-                </div>
-              </div>
-              <div class="inspector-content">
                 <div class="field">
-                  <label for="strategy-select">VIEW VERSION</label
-                  ><select id="strategy-select"></select>
+                  <label for="dataset-start">START · NYC DAY</label
+                  ><input id="dataset-start" type="date" required />
                 </div>
-                <div id="strategy-inspector" class="strategy-inspector"></div>
+                <div class="field">
+                  <label for="dataset-end">END · NYC DAY</label
+                  ><input id="dataset-end" type="date" required />
+                </div>
+                <button id="generate-dataset" class="secondary-button" type="submit">
+                  Generate dataset
+                </button>
+              </form>
+              <button id="dataset-defaults" class="text-button" type="button">
+                Use last 30 completed days
+              </button>
+              <div id="dataset-jobs" class="dataset-jobs"></div>
+              <div id="dataset-list" class="dataset-list"></div>
+            </div>
+          </details>
+          <details id="strategy-details" class="panel utility-details">
+            <summary>
+              <span
+                ><span class="eyebrow">REFERENCE</span
+                ><strong>Inspect strategy settings and prompts</strong></span
+              ><span class="utility-toggle">Open ↗</span>
+            </summary>
+            <div class="utility-body">
+              <div class="field">
+                <label for="strategy-select">STRATEGY</label
+                ><select id="strategy-select"></select>
               </div>
-            </section>
-          </div>
+              <div id="strategy-inspector" class="strategy-inspector"></div>
+            </div>
+          </details>
           <section class="results-heading">
             <div>
-              <div class="eyebrow">03 / RESULTS</div>
-              <h2>Replay batches</h2>
+              <div class="eyebrow">SUBMITTED REPLAYS</div>
+              <h2>Backtest runs</h2>
             </div>
-            <span class="panel-header-note">Select a challenger to compare with production</span>
+            <span class="panel-header-note">Select a row to inspect results</span>
           </section>
-          <div id="batch-results" class="batch-results"></div>
-          <section class="compare-toolbar">
-            <div>
-              <div class="eyebrow">DETAILED COMPARISON</div>
-              <h2>Compare two runs</h2>
-            </div>
-            <div class="compare-selects">
-              <label>BASELINE<select id="variant-a"></select></label><span class="versus">vs</span
-              ><label>COMPARISON<select id="variant-b"></select></label>
+          <section class="panel run-list-panel">
+            <div class="table-scroll">
+              <table class="run-list-table">
+                <thead>
+                  <tr>
+                    <th>DATASET / RUN</th>
+                    <th>CONTROL → TEST</th>
+                    <th>STATUS</th>
+                    <th class="num">P&amp;L Δ</th>
+                    <th class="num">PROGRESS / ETA</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="backtest-list">
+                  <tr>
+                    <td colspan="6" class="table-empty">Loading backtests…</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
           </section>
-          <div id="backtest-results" hidden>
-            <section class="comparison-grid" aria-label="Backtest results">
-              <div id="baseline-card" class="result-card"></div>
-              <div id="challenger-card" class="result-card"></div>
-            </section>
-            <section id="run-version-panel" class="panel version-panel"></section>
-            <section id="probability-panel" class="panel probability-panel"></section>
-            <section class="panel chart-panel">
+          <section id="pair-results" class="pair-results" hidden>
+            <div id="pair-results-header" class="results-heading"></div>
+            <div id="pair-status" class="message" hidden></div>
+            <div id="pair-summary"></div>
+            <div id="pair-assumptions" class="assumptions"></div>
+            <section class="panel market-panel">
               <div class="panel-header">
                 <div>
-                  <div class="eyebrow">EQUITY PATH</div>
-                  <h2>Portfolio trajectory</h2>
+                  <div class="eyebrow">MARKET-BY-MARKET</div>
+                  <h2>Every decision <span id="market-count" class="count-badge">—</span></h2>
                 </div>
-                <div id="chart-legend" class="chart-legend"></div>
-              </div>
-              <div id="equity-chart" class="chart-wrap"></div>
-            </section>
-            <section class="panel trade-panel">
-              <div class="panel-header">
-                <div>
-                  <div class="eyebrow">TRADE-BY-TRADE REVIEW</div>
-                  <h2>What changed</h2>
+                <div class="market-tools">
+                  <select id="market-filter" aria-label="Filter decisions">
+                    <option value="all">All contracts</option>
+                    <option value="different">Different trades</option>
+                    <option value="traded">Any trade</option>
+                    <option value="pending">Awaiting outcome</option>
+                    <option value="none">No trade</option>
+                  </select>
+                  <input
+                    id="market-search"
+                    type="search"
+                    placeholder="Search ticker or market"
+                    aria-label="Search markets"
+                  />
                 </div>
-                <span id="trade-diff-count" class="panel-header-note"></span>
               </div>
-              <div id="trade-diff-summary" class="diff-summary"></div>
               <div class="table-scroll">
-                <table>
+                <table class="market-table">
                   <thead>
                     <tr>
-                      <th>MARKET / EVENT</th>
-                      <th>BASELINE</th>
-                      <th>COMPARISON</th>
+                      <th>MARKET / OUTCOME</th>
+                      <th>CONTROL · P(YES)</th>
+                      <th>CONTROL TRADE</th>
+                      <th class="num">CONTROL P&amp;L</th>
+                      <th>TEST · P(YES)</th>
+                      <th>TEST TRADE</th>
+                      <th class="num">TEST P&amp;L</th>
                       <th class="num">P&amp;L Δ</th>
-                      <th>CHANGE</th>
                     </tr>
                   </thead>
-                  <tbody id="trade-diff-body"></tbody>
+                  <tbody id="pair-markets"></tbody>
                 </table>
               </div>
             </section>
-          </div>
+          </section>
+          <details id="forward-comparison" class="panel utility-details">
+            <summary>
+              <span
+                ><span class="eyebrow">SECONDARY DETAIL</span
+                ><strong>Compare saved forward reports</strong></span
+              ><span class="utility-toggle">Open ↗</span>
+            </summary>
+            <div class="utility-body">
+              <div class="compare-selects">
+                <label>CONTROL<select id="variant-a"></select></label><span class="versus">vs</span
+                ><label>TEST<select id="variant-b"></select></label>
+              </div>
+              <div id="backtest-results" hidden>
+                <div class="comparison-grid">
+                  <div id="baseline-card" class="result-card"></div>
+                  <div id="challenger-card" class="result-card"></div>
+                </div>
+                <section id="run-version-panel" class="panel version-panel"></section>
+                <section id="probability-panel" class="panel probability-panel"></section>
+                <section class="panel chart-panel">
+                  <div class="panel-header">
+                    <div>
+                      <div class="eyebrow">EQUITY PATH</div>
+                      <h2>Portfolio trajectory</h2>
+                    </div>
+                    <div id="chart-legend" class="chart-legend"></div>
+                  </div>
+                  <div id="equity-chart" class="chart-wrap"></div>
+                </section>
+                <section class="panel trade-panel">
+                  <div class="panel-header">
+                    <div>
+                      <div class="eyebrow">TRADE REVIEW</div>
+                      <h2>What changed</h2>
+                    </div>
+                    <span id="trade-diff-count" class="panel-header-note"></span>
+                  </div>
+                  <div id="trade-diff-summary" class="diff-summary"></div>
+                  <div class="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>MARKET</th>
+                          <th>CONTROL</th>
+                          <th>TEST</th>
+                          <th class="num">P&amp;L Δ</th>
+                          <th>CHANGE</th>
+                        </tr>
+                      </thead>
+                      <tbody id="trade-diff-body"></tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </details>
         </section>
 
         <section id="forward-view" class="view" aria-labelledby="forward-title">
