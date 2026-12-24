@@ -14,6 +14,12 @@ from .service import Desk
 from .variants import PROMPT_NAMES, create_variant, load_variant
 
 
+def forward_client():
+    from openai import OpenAI
+
+    return OpenAI(base_url="https://api.openai.com/v1", timeout=90, max_retries=0)
+
+
 def main():
     parser = argparse.ArgumentParser(description="EventLab · paper trading only")
     parser.add_argument(
@@ -30,6 +36,17 @@ def main():
         ],
         nargs="?",
         default="serve",
+    )
+    parser.add_argument(
+        "--enable-forward",
+        action="store_true",
+        help="Allow explicitly confirmed paid future captures from the local dashboard",
+    )
+    parser.add_argument(
+        "--settle-interval",
+        type=int,
+        default=0,
+        help="Seconds between read-only checks for completed forward dates (0 = manual)",
     )
     parser.add_argument("--mode", choices=["sample", "kalshi", "polymarket_us"], default="sample")
     parser.add_argument("--backend", choices=["offline", "openai", "intrinsic"], default="offline")
@@ -71,6 +88,8 @@ def main():
     if args.action == "schema":
         print(json.dumps(Dataset.model_json_schema(), indent=2))
         return
+    if args.settle_interval and (args.action != "serve" or args.settle_interval < 300):
+        parser.error("--settle-interval requires serve and at least 300 seconds")
     if args.interval and args.interval < 10:
         parser.error("set an interval of at least 10 seconds")
     if args.min_edge is not None and not 0 <= args.min_edge <= 1:
@@ -86,7 +105,7 @@ def main():
         print(json.dumps(check_access()))
         return
     if args.action == "record":
-        from openai import APIError, OpenAI
+        from openai import APIError
 
         if args.archive is None or args.archive.suffix.lower() != ".json":
             parser.error(
@@ -108,7 +127,7 @@ def main():
         if not os.environ.get("OPENAI_API_KEY"):
             parser.error("Set OPENAI_API_KEY first")
         try:
-            with OpenAI(base_url="https://api.openai.com/v1", timeout=90, max_retries=0) as client:
+            with forward_client() as client:
                 print(json.dumps(record(args.archive, day, variants, client), indent=2))
         except APIError as exc:
             parser.error(f"Forecast request failed ({type(exc).__name__})")
@@ -121,7 +140,21 @@ def main():
         load_dotenv(".env", interpolate=False)
         if not os.environ.get("OPENAI_API_KEY"):
             parser.error("Set OPENAI_API_KEY in your private .env first")
-    desk = Desk(args.data_dir, args.mode, args.backend, args.archive, args.evidence, args.batch)
+    if args.enable_forward:
+        if args.action != "serve" or args.mode == "polymarket_us":
+            parser.error("--enable-forward is for sample or Kalshi servers only")
+        load_dotenv(".env", interpolate=False)
+        if not os.environ.get("OPENAI_API_KEY"):
+            parser.error("Set OPENAI_API_KEY before enabling paid captures")
+    desk = Desk(
+        args.data_dir,
+        args.mode,
+        args.backend,
+        args.archive,
+        args.evidence,
+        args.batch,
+        forward_client=forward_client if args.enable_forward else None,
+    )
     try:
         if args.action == "serve":
             import uvicorn
@@ -129,7 +162,7 @@ def main():
             from .web import create_app
 
             uvicorn.run(
-                create_app(desk, args.interval),
+                create_app(desk, args.interval, args.settle_interval),
                 host="127.0.0.1",
                 port=args.port,
                 proxy_headers=False,

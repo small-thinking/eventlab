@@ -5,21 +5,30 @@ import os
 import tempfile
 import threading
 import time
-from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .dataset import HOUR, START, load, sample
-from .engine import Engine, Policy
-from .intrinsic import read_sets
+from .engine import Engine
+from .experiments import Experiments, policy_for, select_recording, study_summary
+from .intrinsic import NY, read_sets
 from .reasoning import build_pipeline
-from .replay import Replay, evidence_reader, run
+from .replay import Replay, evidence_reader, run, settle_frozen
 from .store import Store
-from .variants import list_variants, load_variant, restore_variant
+from .variants import list_variants, load_variant, prompt_sources, restore_variant
 
 
 class Desk:
     def __init__(
-        self, folder: Path, mode="sample", backend="offline", archive=None, evidence=None, batch=3
+        self,
+        folder: Path,
+        mode="sample",
+        backend="offline",
+        archive=None,
+        evidence=None,
+        batch=3,
+        *,
+        forward_client=None,
     ):
         if mode not in ("sample", "kalshi", "polymarket_us") or backend not in (
             "offline",
@@ -61,7 +70,7 @@ class Desk:
         with self.s.db:
             self.s.put("mode", mode)
         production = load_variant()
-        policy = Policy(**production.config["policy"])
+        policy = policy_for(production)
         if backend == "intrinsic":
             self._apply_capture()
         elif mode == "sample":
@@ -77,7 +86,10 @@ class Desk:
             pipeline.screening = production.config["screening"]
             self.engine = Engine(self.s, pipeline, policy, live=True)
 
+        self.lab = Experiments(self, stem.with_suffix(".sqlite"), forward_client)
+
     def close(self):
+        self.lab.jobs.close()
         self.s.close()
         self.lock.close()
 
@@ -85,17 +97,52 @@ class Desk:
         # The first capture is the desk. Comparisons always get isolated ledgers.
         first = next(iter(self.sets.values()))
         base = restore_variant(first.snapshot)
-        self.replay = Replay(self.data, self.s, Policy(**base.config["policy"]), base, first)
+        self.replay = Replay(self.data, self.s, policy_for(base), base, first)
         self.replay.advance(self.data.timeline()[-1])
-        if self.s.get("evaluated") != self.data.label:
-            for recording in self.sets.values():
-                v = restore_variant(recording.snapshot)
-                report = run(
-                    self.data, v.name, Policy(**v.config["policy"]), variant=v, recording=recording
-                )
-                self.s.save_run(report)
-            with self.s.db:
-                self.s.put("evaluated", self.data.label)
+        identifier = "capture-" + first.id
+        prior = self.s.get("capture_study")
+        if prior and self.s.get("evaluated") == self.data.label:
+            return
+        # Adopt existing CLI captures without regenerating past decisions or reports.
+        previous = {r["id"]: r for r in self.s.runs()}
+        ids = []
+        versions = []
+        for index, recording in enumerate(self.sets.values()):
+            v = restore_variant(recording.snapshot)
+            versions.append(v.name)
+            existing = next(
+                (
+                    r
+                    for r in previous.values()
+                    if r.get("forecast_set") == recording.id
+                    and r["dataset"] == self.data.label
+                    and r["name"] == v.name
+                    and r.get("fingerprint") == v.fingerprint
+                    and r["cutoff"] is None
+                ),
+                None,
+            )
+            if existing:
+                ids.append(existing["id"])
+                continue
+            if prior:
+                report = settle_frozen(self.data, previous[prior["run_ids"][index]])
+            else:
+                report = run(self.data, v.name, policy_for(v), variant=v, recording=recording)
+            report.update(kind="forward", batch_id=identifier)
+            ids.append(self.s.save_run(report))
+        summary = study_summary(
+            identifier,
+            self.data.name,
+            self.data.name.split()[-1],
+            first.forecast.available_at,
+            self.data,
+            versions,
+            ids,
+        )
+        with self.s.db:
+            self.s.put("capture_study", summary)
+            self.s.put("evaluated", self.data.label)
 
     def experiment(
         self,
@@ -107,23 +154,8 @@ class Desk:
         forecast_set=None,
     ):
         v = load_variant(variant)
-        policy = Policy(**v.config["policy"])
-        if estimator is not None:
-            policy = replace(policy, estimator=estimator)
-        if min_edge is not None:
-            policy = replace(policy, min_edge=min_edge)
-        if forecast_set is not None:
-            if forecast_set not in self.sets:
-                raise ValueError("unknown forecast recording")
-            recording = self.sets[forecast_set]
-        elif self.sets and not self.data.evidence:
-            recording = next((r for r in self.sets.values() if r.snapshot == v.snapshot()), None)
-            if recording is None:
-                recording = next((r for r in self.sets.values() if r.compatible(v)), None)
-            if recording is None:
-                raise ValueError("this model or prompt needs a compatible forward recording")
-        else:
-            recording = None
+        policy = policy_for(v, min_edge, estimator)
+        recording = select_recording(self.sets, self.data, v, forecast_set)
         report = run(self.data, name, policy, cutoff, variant=v, recording=recording)
         return self.s.save_run(report)
 
@@ -152,11 +184,24 @@ class Desk:
 
     def state(self):
         variants = [load_variant(name) for name in list_variants()]
+        studies = self.lab.history()
+        runs = self.s.runs()
+        # Older releases saved initial capture reports without kind/batch metadata.
+        by_id = {r["id"]: r for r in runs}
+        for study in studies:
+            for run_id in study["run_ids"]:
+                if run_id in by_id:
+                    by_id[run_id].update(kind="forward", batch_id=study["id"])
         return dict(
+            jobs=self.lab.jobs.list(),
+            forward_tests=studies,
+            forward_enabled=self.lab.client_factory is not None,
+            tomorrow=(datetime.now(NY).date() + timedelta(days=1)).isoformat(),
             mode=self.mode,
             backend=self.backend,
             dataset=self.data.label,
-            variants=[v.snapshot() for v in variants],
+            variants=[dict(v.snapshot(), prompt_sources=prompt_sources(v)) for v in variants],
+            replay_sources=self.lab.sources(studies, variants),
             forecast_sets=[
                 dict(
                     r.describe(self.data),
@@ -171,7 +216,7 @@ class Desk:
             queue=self.s.queue(),
             orders=self.s.orders(),
             decisions=self.s.decisions(),
-            runs=self.s.runs(),
+            runs=runs,
         )
 
     def update(self, operation):

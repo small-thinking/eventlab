@@ -1,3 +1,4 @@
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -5,7 +6,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from eventlab.variants import create_variant, list_variants, load_variant
+from eventlab.variants import (
+    create_variant,
+    list_variants,
+    load_variant,
+    policy_kwargs,
+    restore_variant,
+)
 
 ROOT = Path(__file__).resolve().parents[1] / "strategies"
 PROMPTS = {"screening", "research", "feature", "probability"}
@@ -25,6 +32,7 @@ def test_production_schema_and_available_variants():
     assert all(production.prompts.values())
     assert production.config == {
         "models": dict.fromkeys(PROMPTS, "gpt-6.2-sol"),
+        "prompts": {stage: f"prompts/{stage}.md" for stage in PROMPTS},
         "policy": {
             "min_edge": 0.05,
             "fee": 0.01,
@@ -80,8 +88,6 @@ def test_rejects_variant_path_traversal_and_invalid_names(name):
 @pytest.mark.parametrize(
     "override",
     [
-        {"policy": {"min_egde": 0.2}},
-        {"unknown": 1},
         {"models": {"screening": ""}},
         {"policy": {"min_edge": "0.2"}},
         {"policy": {"max_cost": 1001.0}},
@@ -102,7 +108,7 @@ def test_rejects_unexpected_files_and_secret_names(tmp_path):
     with pytest.raises(ValueError, match="unknown"):
         load_variant("cautious", root)
     (root / "cautious" / ".env").unlink()
-    (root / "production" / "prompts" / "other.md").write_text("unknown")
+    (root / "production" / "prompts" / "other.txt").write_text("unknown")
     with pytest.raises(ValueError, match="unknown"):
         load_variant("production", root)
 
@@ -131,7 +137,10 @@ def test_create_variant_with_prompt_or_empty_config(tmp_path):
     production = load_variant(root=root)
     prompt_path = create_variant("research_experiment", "research", root)
     assert prompt_path == root / "research_experiment"
-    assert sorted(p.name for p in prompt_path.iterdir()) == ["prompts"]
+    assert sorted(p.name for p in prompt_path.iterdir()) == ["config.json", "prompts"]
+    assert json.loads((prompt_path / "config.json").read_text()) == {
+        "prompts": {"research": "prompts/research.md"}
+    }
     assert (prompt_path / "prompts" / "research.md").read_text().strip() == production.prompts[
         "research"
     ]
@@ -169,3 +178,110 @@ def test_shrink_estimator_and_finder_metadata_file(tmp_path):
     override = root / "wider_edge" / "config.json"
     override.write_text(json.dumps({"policy": {"estimator": "shrink"}}))
     assert load_variant("wider_edge", root).config["policy"]["estimator"] == "shrink"
+
+
+def test_new_nested_keys_arrays_replace_and_policy_projection(tmp_path):
+    root = copy_strategies(tmp_path)
+    production = root / "production" / "config.json"
+    data = json.loads(production.read_text())
+    data["extra"] = {"nested": {"old": 1, "keep": "yes"}, "array": [1, 2]}
+    data["policy"]["notes"] = {"owner": "research"}
+    production.write_text(json.dumps(data))
+    override = root / "wider_edge" / "config.json"
+    override.write_text(
+        json.dumps(
+            {
+                "extra": {"nested": {"new": 2}, "array": [3]},
+                "policy": {"min_edge": 0.12, "new_flag": True},
+            }
+        )
+    )
+    variant = load_variant("wider_edge", root)
+    assert variant.config["extra"] == {"nested": {"old": 1, "keep": "yes", "new": 2}, "array": [3]}
+    assert variant.config["policy"]["new_flag"] is True
+    assert policy_kwargs(variant.config) == {
+        "min_edge": 0.12,
+        "fee": 0.01,
+        "max_age": 300,
+        "max_cost": 25.0,
+        "estimator": "mean",
+    }
+
+
+def test_prompt_paths_anchor_to_declaration_and_do_not_auto_override(tmp_path):
+    root = copy_strategies(tmp_path)
+    prod = load_variant(root=root)
+    cautious = root / "cautious"
+    (cautious / "prompts" / "probability.md").write_text("unreferenced candidate")
+    (cautious / "config.json").write_text("{}")
+    assert load_variant("cautious", root).prompts == prod.prompts
+    nested = cautious / "prompts" / "weather"
+    nested.mkdir()
+    (nested / "probability.md").write_text("Nested cautious estimate")
+    (cautious / "config.json").write_text(
+        json.dumps({"prompts": {"probability": "prompts/weather/probability.md"}})
+    )
+    resolved = load_variant("cautious", root)
+    assert resolved.prompts["probability"] == "Nested cautious estimate"
+    assert resolved.prompts["research"] == prod.prompts["research"]
+    assert resolved.config["prompts"]["probability"] == "prompts/weather/probability.md"
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "../x.md",
+        "/tmp/x.md",
+        "prompts/../../x.md",
+        "prompts\\x.md",
+        "prompts/x.txt",
+        ".hidden/x.md",
+        "prompts//x.md",
+    ],
+)
+def test_rejects_unsafe_prompt_references(tmp_path, reference):
+    root = copy_strategies(tmp_path)
+    (root / "cautious" / "config.json").write_text(
+        json.dumps({"prompts": {"probability": reference}})
+    )
+    with pytest.raises(ValueError):
+        load_variant("cautious", root)
+
+
+def test_rejects_nonfinite_extra_values_and_secret_fields(tmp_path):
+    root = copy_strategies(tmp_path)
+    config = root / "wider_edge" / "config.json"
+    config.write_text('{"new_metric": NaN}')
+    with pytest.raises(ValueError, match="nonfinite"):
+        load_variant("wider_edge", root)
+    config.write_text(json.dumps({"extension": {"api_key": "hidden"}}))
+    with pytest.raises(ValueError, match="secret"):
+        load_variant("wider_edge", root)
+
+
+def test_restore_legacy_snapshot_keeps_fingerprint():
+    current = load_variant()
+    old_config = current.config
+    old_config.pop("prompts")
+    material = {"name": "production", "config": old_config, "prompts": current.prompts}
+    digest = hashlib.sha256(
+        json.dumps(
+            material, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode()
+    ).hexdigest()
+    old = {**material, "fingerprint": digest}
+    restored = restore_variant(old)
+    assert restored.snapshot() == old
+
+
+def test_relative_path_fields_reject_duplicate_keys_and_private_prompts(tmp_path):
+    root = copy_strategies(tmp_path)
+    config = root / "cautious" / "config.json"
+    config.write_text('{"trial":1,"trial":2}')
+    with pytest.raises(ValueError, match="duplicate"):
+        load_variant("cautious", root)
+    config.write_text('{"prompts":{"probability":"./prompts/probability.md"}}')
+    assert load_variant("cautious", root).prompts == load_variant("cautious").prompts
+    (config.parent / "prompts" / "probability.md").write_text("likely secret " + "sk-" + "X" * 40)
+    with pytest.raises(ValueError, match="secret"):
+        load_variant("cautious", root)

@@ -18,10 +18,16 @@
         <div class="side-section-label">WORKSPACE</div>
         <nav class="side-nav">
           <button class="nav-item active" aria-label="Live desk" data-view="desk" type="button">
-            <span class="nav-icon">◫</span><span>Live desk</span><span class="nav-key">01</span>
+            <span class="nav-icon">◫</span><span class="nav-long">Live desk</span
+            ><span class="nav-short">Desk</span><span class="nav-key">01</span>
           </button>
           <button class="nav-item" aria-label="Backtests" data-view="backtests" type="button">
-            <span class="nav-icon">◷</span><span>Backtests</span><span class="nav-key">02</span>
+            <span class="nav-icon">◷</span><span class="nav-long">Backtests</span
+            ><span class="nav-short">Backtests</span><span class="nav-key">02</span>
+          </button>
+          <button class="nav-item" aria-label="Forward tests" data-view="forward" type="button">
+            <span class="nav-icon">↗</span><span class="nav-long">Forward tests</span
+            ><span class="nav-short">Forward</span><span class="nav-key">03</span>
           </button>
         </nav>
         <div class="side-bottom">
@@ -221,86 +227,124 @@
         <section id="backtests-view" class="view" aria-labelledby="backtests-title">
           <div class="page-heading">
             <div>
-              <div class="eyebrow">STRATEGY LAB / HISTORICAL REPLAY</div>
+              <div class="eyebrow">STRATEGY LAB / ARCHIVED EVIDENCE</div>
               <h1 id="backtests-title">Backtests<span class="heading-period">.</span></h1>
-              <p class="lede">Replay the same evidence under different models and trading thresholds.</p>
+              <p class="lede">
+                Run production and several challengers on the same archive, then compare their decisions.
+              </p>
             </div>
           </div>
           <div id="backtest-message" class="message" role="status" hidden></div>
-          <section class="panel test-control-panel">
+          <section id="backtest-jobs-panel" class="panel jobs-panel" hidden>
             <div class="panel-header">
               <div>
-                <div class="eyebrow">EXPERIMENT SETUP</div>
-                <h2>Run a variant</h2>
+                <div class="eyebrow">IN PROGRESS</div>
+                <h2>Replay jobs</h2>
               </div>
-              <span id="dataset-label" class="dataset-pill">DATASET</span>
+              <span class="panel-header-note">Updates automatically</span>
             </div>
-            <form id="backtest-form" class="test-form">
-              <div class="field">
-                <label for="run-name">REPLAY NAME</label
-                ><input
-                  id="run-name"
-                  name="name"
-                  type="text"
-                  maxlength="80"
-                  placeholder="e.g. Conservative edge"
-                  required
-                />
+            <button class="job-summary" aria-controls="backtest-jobs" type="button" hidden></button>
+            <div id="backtest-jobs" class="jobs-list"></div>
+          </section>
+          <div class="lab-grid">
+            <section class="panel composer-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="eyebrow">01 / SETUP</div>
+                  <h2>New replay batch</h2>
+                </div>
+                <span id="dataset-label" class="dataset-pill">DATASET</span>
               </div>
-              <div class="field variant-field">
-                <label for="replay-variant">STRATEGY VERSION</label>
-                <select id="replay-variant" name="variant"></select>
-              </div>
-              <div class="field estimator-field">
-                <label for="estimator">PROBABILITY MODEL</label
-                ><select id="estimator" name="estimator">
-                  <option value="mean">Mean of signals</option>
-                  <option value="shrink">Shrink toward 50%</option>
-                </select>
-              </div>
-              <div class="field small-field">
-                <label for="min-edge">MINIMUM EDGE</label>
-                <div class="input-suffix">
-                  <input
-                    id="min-edge"
-                    name="min_edge"
-                    type="number"
-                    min="0"
-                    max="1"
-                    step="0.005"
-                    value="0.08"
-                    required
-                  /><span>0–1</span>
+              <form id="backtest-form" class="composer-form">
+                <div class="field">
+                  <label for="run-name">RUN NAME <span class="optional">OPTIONAL</span></label
+                  ><input
+                    id="run-name"
+                    type="text"
+                    maxlength="80"
+                    placeholder="Auto-named if left blank"
+                  />
+                </div>
+                <div id="source-field" class="field source-field" hidden>
+                  <label for="replay-source">REPLAY DATASET</label
+                  ><select id="replay-source"></select>
+                  <p id="source-note" class="form-hint"></p>
+                </div>
+                <div class="form-section-title">
+                  Production baseline <span class="baseline-chip">ALWAYS INCLUDED</span>
+                </div>
+                <p class="form-hint">
+                  Select up to 24 challengers. Each version receives its own replay job.
+                </p>
+                <div id="backtest-variants" class="variant-choices"></div>
+                <details class="advanced-options">
+                  <summary>Manual overrides &amp; cutoff <span>Optional</span></summary>
+                  <div class="advanced-grid">
+                    <div class="field">
+                      <label for="min-edge">MINIMUM EDGE</label
+                      ><input
+                        id="min-edge"
+                        type="number"
+                        min="0"
+                        max="1"
+                        step="0.005"
+                        placeholder="Use version setting"
+                      />
+                    </div>
+                    <div class="field">
+                      <label for="estimator">PROBABILITY ADJUSTMENT</label
+                      ><select id="estimator">
+                        <option value="">Use version setting</option>
+                        <option value="mean">Use raw probability</option>
+                        <option value="shrink">Shrink toward 50%</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="cutoff">DECISION CUTOFF · UTC</label
+                      ><input id="cutoff" type="datetime-local" step="1" />
+                    </div>
+                  </div>
+                  <p class="form-hint">
+                    Overrides apply to challengers only. Later outcomes are used for settlement and
+                    scoring.
+                  </p>
+                </details>
+                <div class="run-action">
+                  <button id="run-backtest" class="primary-button" type="submit">
+                    <span>Run batch</span><span aria-hidden="true">↗</span>
+                  </button>
+                  <p id="sample-note">Archived replay makes no paid model calls.</p>
+                </div>
+              </form>
+            </section>
+            <section class="panel inspector-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="eyebrow">02 / INSPECT</div>
+                  <h2>Strategy version</h2>
                 </div>
               </div>
-              <button id="run-backtest" class="primary-button" type="submit">
-                <span>Run replay</span><span aria-hidden="true">↗</span>
-              </button>
-            </form>
-            <div id="variant-inheritance" class="variant-inheritance"></div>
-            <div class="forecast-control">
-              <div class="field">
-                <label for="forecast-set">FORECAST SOURCE</label>
-                <select id="forecast-set" name="forecast_set" form="backtest-form"></select>
+              <div class="inspector-content">
+                <div class="field">
+                  <label for="strategy-select">VIEW VERSION</label
+                  ><select id="strategy-select"></select>
+                </div>
+                <div id="strategy-inspector" class="strategy-inspector"></div>
               </div>
-              <p id="forecast-note">Offline replay uses archived signals and makes no LLM calls.</p>
+            </section>
+          </div>
+          <section class="results-heading">
+            <div>
+              <div class="eyebrow">03 / RESULTS</div>
+              <h2>Replay batches</h2>
             </div>
-            <details class="cutoff">
-              <summary>Decision cutoff · UTC (optional)</summary>
-              <label
-                >Last allowed decision
-                <input type="datetime-local" step="1" form="backtest-form" id="cutoff" /></label
-              ><small>Later outcomes are available only for scoring and settlement.</small>
-            </details>
-            <p id="sample-note" class="sample-note">
-              Historical replay uses a limited dataset. These results are descriptive, not a forecast of
-              live performance.
-            </p>
+            <span class="panel-header-note">Select a challenger to compare with production</span>
           </section>
+          <div id="batch-results" class="batch-results"></div>
           <section class="compare-toolbar">
             <div>
-              <div class="eyebrow">SIDE-BY-SIDE ANALYSIS</div>
-              <h2>Compare runs</h2>
+              <div class="eyebrow">DETAILED COMPARISON</div>
+              <h2>Compare two runs</h2>
             </div>
             <div class="compare-selects">
               <label>BASELINE<select id="variant-a"></select></label><span class="versus">vs</span
@@ -349,6 +393,97 @@
               </div>
             </section>
           </div>
+        </section>
+
+        <section id="forward-view" class="view" aria-labelledby="forward-title">
+          <div class="page-heading">
+            <div>
+              <div class="eyebrow">FORWARD STUDY / FUTURE DAY</div>
+              <h1 id="forward-title">Forward tests<span class="heading-period">.</span></h1>
+              <p class="lede">
+                Capture new forecasts for a future day, then follow the paper decisions through
+                settlement.
+              </p>
+            </div>
+          </div>
+          <div id="forward-message" class="message" role="status" hidden></div>
+          <section id="forward-jobs-panel" class="panel jobs-panel" hidden>
+            <div class="panel-header">
+              <div>
+                <div class="eyebrow">IN PROGRESS</div>
+                <h2>Forward jobs</h2>
+              </div>
+              <span class="panel-header-note">Updates automatically</span>
+            </div>
+            <button class="job-summary" aria-controls="forward-jobs" type="button" hidden></button>
+            <div id="forward-jobs" class="jobs-list"></div>
+          </section>
+          <div class="forward-grid">
+            <section class="panel forward-form-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="eyebrow">NEW STUDY</div>
+                  <h2>Start a capture</h2>
+                </div>
+                <span class="dataset-pill">PAPER ONLY</span>
+              </div>
+              <form id="forward-form" class="composer-form">
+                <div class="form-two">
+                  <div class="field">
+                    <label for="forward-date">FUTURE DATE · NEW YORK</label
+                    ><input id="forward-date" type="date" required />
+                  </div>
+                  <div class="field">
+                    <label for="forward-name">STUDY NAME <span class="optional">OPTIONAL</span></label
+                    ><input
+                      id="forward-name"
+                      type="text"
+                      maxlength="80"
+                      placeholder="Auto-named if left blank"
+                    />
+                  </div>
+                </div>
+                <div class="form-section-title">Production + challengers</div>
+                <p class="form-hint">Production is always included. Choose 1–5 challenger versions.</p>
+                <div id="forward-variants" class="variant-choices"></div>
+                <div class="cost-confirm">
+                  <label
+                    ><input id="confirm-cost" type="checkbox" required /><span
+                      >I understand this capture may make up to four paid model requests per version,
+                      including production. It places paper orders only.</span
+                    ></label
+                  >
+                </div>
+                <button id="start-forward" class="primary-button" type="submit">
+                  <span>Start forward test</span><span aria-hidden="true">↗</span>
+                </button>
+                <p class="form-hint">
+                  API credentials stay on the local service; this page sends only your study selections.
+                  No live order is submitted.
+                </p>
+              </form>
+            </section>
+            <aside class="forward-notes">
+              <div class="note-number">01</div>
+              <h2>NYC daily high</h2>
+              <p>
+                All versions forecast the same future day and use the same quotes. Each temperature band
+                belongs to one event.
+              </p>
+              <div class="note-divider"></div>
+              <div class="note-number">02</div>
+              <h2>Settlement checks</h2>
+              <p id="settle-mode">Checks use the original forecasts.</p>
+            </aside>
+          </div>
+          <section class="results-heading">
+            <div>
+              <div class="eyebrow">HISTORY</div>
+              <h2>Forward studies</h2>
+            </div>
+            <span class="panel-header-note">Settlement checks make no paid forecast calls</span>
+          </section>
+          <div id="forward-history" class="forward-history"></div>
         </section>
         <footer class="footer">
           <span>EVENTLAB / RESEARCH ENVIRONMENT</span

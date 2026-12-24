@@ -66,7 +66,7 @@ class Forecast(Record):
         return self
 
 
-def forecast(client, variant: Variant, day: date, cache: dict) -> Forecast:
+def forecast(client, variant: Variant, day: date, cache: dict, progress=None) -> Forecast:
     """Share identical stage results within this one capture only."""
     if day <= datetime.now(NY).date():
         raise ValueError("only future calendar days can be forecast")
@@ -80,6 +80,8 @@ def forecast(client, variant: Variant, day: date, cache: dict) -> Forecast:
     config = variant.config
 
     def ask(stage, schema, **payload):
+        if progress:
+            progress(variant.name, 10 + 17 * len(models), stage.capitalize())
         model = config["models"][stage]
         params = dict(
             model=model,
@@ -218,19 +220,35 @@ def read_sets(archive, data):
 
 def record(archive: Path, day: date, variants: list[Variant], client):
     """One bounded experiment, with fresh quotes captured after all model stages."""
-    from .weather import capture
-
     companion = recording_path(archive)
     if archive.exists() or companion.exists():
         raise FileExistsError("use a new path for each capture")
     archive.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    data, sets = capture_forward(day, variants, client)
+    with companion.open("x") as out:
+        json.dump([item.model_dump() for item in sets], out)
+    with archive.open("x") as out:
+        out.write(data.model_dump_json(indent=2))
+    return [item.describe(data) for item in sets]
+
+
+def capture_forward(day: date, variants: list[Variant], client, progress=None):
+    """Produce all arms and a shared quote after the last model response."""
+    from .weather import capture
+
     if day <= datetime.now(NY).date():
         raise ValueError("recordings require a future day")
     # Confirm a market exists before spending tokens. No exchange data enters forecast().
     capture(day)
     cache = {}
-    results = [(v, forecast(client, v, day, cache)) for v in variants]
+    results = []
+    for v in variants:
+        results.append((v, forecast(client, v, day, cache, progress)))
+        if progress:
+            progress(v.name, 78, "Waiting for shared quotes")
     data, bounds = capture(day)
+    if day <= datetime.now(NY).date():
+        raise ValueError("capture crossed the start of the target date")
     sets = []
     for variant, result in results:
         item = ForecastSet(
@@ -241,8 +259,4 @@ def record(archive: Path, day: date, variants: list[Variant], client):
         )
         item.validate_for(data, variant)
         sets.append(item)
-    with companion.open("x") as out:
-        json.dump([item.model_dump() for item in sets], out)
-    with archive.open("x") as out:
-        out.write(data.model_dump_json(indent=2))
-    return [item.describe(data) for item in sets]
+    return data, sets

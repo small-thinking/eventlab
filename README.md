@@ -15,6 +15,48 @@ Open [the desk](http://127.0.0.1:8765/) or [Backtests](http://127.0.0.1:8765/#ba
 
 The default experiment pair uses the same dataset, costs and minimum edge. The baseline averages the available signals. Shrinkage moves that estimate halfway toward 50%. Try keeping the model constant and changing just the minimum net edge. A value of 0.05 means five cents per $1 binary contract. The dashboard displays the code fingerprint, dataset fingerprint, realized P&L, win rate, equity path, Brier scores and changes in filled trades. Smaller Brier scores mean lower mean squared probability error. Scores use resolved forecasts with both sides quoted. Repeated forecasts of one contract each count. Synthetic returns do not measure live performance.
 
+## Experiment dashboard
+
+Open **Backtests** to select an archive, an optional run name and the challenger strategies. Production runs once per batch with its saved settings. If you supply a manual edge or estimator, it applies only to the challengers. The decision cutoff applies to everyone. Leave the name blank to generate one. Expand the strategy inspector to see the resolved fields and the Markdown file used by each stage.
+
+Each replay has an isolated paper ledger. Up to three replay jobs run concurrently. Progress follows the processing stage and fraction of archive timestamps consumed. A difficult timestamp may take longer than others. Job and report history stays in the desk's SQLite database. A restart marks unfinished jobs as interrupted and never silently reissues model calls.
+
+**Forward tests** shows prospects separately from replays. A new study starts immediately for a future New York calendar date with eligible NYC high markets. Choose one to five challengers alongside production. A server opt-in and a per-study confirmation are both required for paid calls. Each strategy can use up to four requests, with identical stages shared within the study. Only the independently authored weather question and model outputs reach OpenAI. No real exchange orders are supported.
+
+```sh
+uv run python -m eventlab serve --enable-forward --settle-interval 3600 --data-dir .local/lab --port 8770
+```
+
+The optional settlement interval is in seconds, with a minimum of 300. While this server is running it checks studies whose target day has ended in New York. Omit it for manual checks. A check reads public results only. It scores frozen orders and decisions even after a code or prompt change. Earlier reports remain in the database. A new in-app study is also available in the Backtests archive selector on that same desk. Closing the server stops background checks. No system scheduler is installed.
+
+Forward testing limits hindsight by recording inputs and decisions before the outcome. A model's own knowledge, a poor proxy for a venue rule, selection effects, correlated outcomes or tuning on earlier studies can still bias performance estimates. Six bands for one temperature observation represent one underlying event.
+
+### Strategy configuration
+
+Every strategy directory has one `config.json`. The production configuration is complete. A variant supplies a partial object. Objects merge recursively, new keys survive at any level, and each array or scalar replaces its previous value. Required execution fields still have type and range checks. Extension fields are visible and versioned. They affect behavior only when a component reads them.
+
+For example, a variant can replace just the final prompt and add its own research tag.
+
+```json
+{
+  "prompts": { "probability": "prompts/alternative.md" },
+  "experiment": { "tag": "seasonal-prior" }
+}
+```
+
+References resolve relative to the `config.json` that declares them. Here, create `prompts/alternative.md` inside the variant directory. Every other prompt comes from production. Unreferenced Markdown files do not override anything. Absolute paths, parent traversal and symbolic links are rejected. Existing pre-migration study snapshots keep their original fingerprints.
+
+### What belongs in Git
+
+| Track | Keep local |
+| --- | --- |
+| Source, tests, intentional synthetic fixtures, README | Credentials, private keys, account exports and local environment files |
+| Strategy configs and referenced prompts with no secrets | Inputs and personal research in `data/`, `private/` or `.local/` |
+| `.env.example` with blank secrets, `pyproject.toml`, `uv.lock` | Databases, forecast recordings, logs, caches, build output and backups |
+
+Ignore rules match path names. They cannot identify every secret inside arbitrary JSON, Markdown or CSV files, and do not remove files already tracked. Keep capture pairs together inside an ignored directory. Before pushing, check `git status --short`, `git diff --cached --stat` and `git ls-files -ci --exclude-standard`.
+
+
 ## Kalshi and intrinsic forecasts
 
 For an optional [authenticated access check](https://docs.kalshi.com/getting_started/api_keys), keep the private PEM outside the repository in a folder with mode 700. Set the file and `.env` to mode 600. Put the key ID and the absolute path to that file in `KALSHI_API_KEY_ID` and `KALSHI_PRIVATE_KEY_PATH`. Use a read-only key if available. The only signed operation is one GET to the fixed Kalshi account limits endpoint. The program never requests exchange balances or signs trades. The dashboard shows simulated money only.
@@ -111,7 +153,7 @@ No network calls or present-day LLMs run during replay. The simulator advances c
 - `markets.py` normalizes read-only listing, book and settlement requests. Each discovery page and its checkpoint commit together. `store.py` persists the queue, decisions, fills, labels and runs. A deferred task waits until its scheduled time. A skipped task stays terminal. A changed quote or replay evidence can wake an unfilled completed task. Failed live work has bounded retries. Restarting recovers interrupted tasks.
 - `reasoning.py` defines screening, pluggable evidence sources and structured probability outputs. Low volume is skipped and events more than seven days away are deferred hourly. Other jobs are eligible for research. The OpenAI path uses Responses with structured outputs and a hosted web search. Inspect the JSON in Decision lens. Model output cannot submit exchange orders.
 - `engine.py` is shared by live paper sessions and replay. It compares YES and NO probabilities against executable asks plus a flat illustrative $0.01 per share, sizes to displayed depth, cash and a $25 per-market budget and rejects quotes older than five minutes. It allows one immediate paper entry per ticker, held to binary settlement. This omits queue priority, venue-specific fees, cancellations, slippage beyond top-of-book, partial exits and portfolio correlation. Open positions are carried at cost. Only realized gains affect equity. The worker rechecks up to ten open positions each cycle.
-- `dataset.py` validates archives. `replay.py` supplies the simulated clock and scores isolated runs. `service.py` coordinates the single-process worker and experiment store. `web.py` serves the frontend and the JSON endpoints `GET /api/state`, `POST /api/step` and `POST /api/backtests`.
+- `dataset.py` validates archives. `replay.py` supplies the simulated clock and scores isolated runs. `service.py` coordinates the single-process worker and experiment store. `web.py` serves the frontend and the JSON endpoints. Use `POST /api/backtests/batch`, `GET /api/jobs`, `POST /api/forward` and `POST /api/forward/{id}/settle` for asynchronous experiments. The synchronous single-run endpoint is still available.
 
 ## Checks and delivery record
 
@@ -130,3 +172,7 @@ Four stage-specific overrides and per-decision model tracking are implemented. A
 ### Kalshi forward replay and strategy versions
 
 Verified signed read-only access, a public NYC temperature capture, and a paired GPT-6.2 Sol run with one prompt override. Both versions produced paper entries. The real event was still unresolved during verification. Automated tests cover time isolation, settlement scoring, key handling, sparse inheritance and recording compatibility. Local Chrome checks covered recording selection, A/B probabilities, replay submission, settlement lookup and narrow screens. No real order was submitted.
+
+### Experiment dashboard and config inheritance
+
+Added explicit prompt references, extensible per-strategy JSON, parallel replay batches with progress, and separate forward studies with frozen decisions. Existing recordings were replayed locally. Controlled tests exercised concurrent replays, restart recovery, time and cost gates, read-only settlement checks and grading without re-inference. The dashboard's new study flow was exercised with simulated model responses and market data. No new live model or exchange order was needed for this validation.

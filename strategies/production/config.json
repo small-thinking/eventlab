@@ -5,6 +5,12 @@
     "feature": "gpt-6.2-sol",
     "probability": "gpt-6.2-sol"
   },
+  "prompts": {
+    "screening": "prompts/screening.md",
+    "research": "prompts/research.md",
+    "feature": "prompts/feature.md",
+    "probability": "prompts/probability.md"
+  },
   "policy": {
     "min_edge": 0.05,
     "fee": 0.01,

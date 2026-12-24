@@ -12,7 +12,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,7 +24,7 @@ _MAX_FILE_BYTES = 65_536
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    model_config = ConfigDict(extra="allow", strict=True, allow_inf_nan=False)
 
 
 class _Models(_Strict):
@@ -68,74 +68,127 @@ def _root(root: Path | str | None) -> Path:
     return path
 
 
-def _real_file(path: Path, *, optional: bool = False) -> bool:
+def _real_file(path: Path) -> None:
     if path.is_symlink():
         raise ValueError(f"symlinks are not allowed in strategies: {path}")
     if not path.exists():
-        if optional:
-            return False
         raise ValueError(f"missing strategy file: {path}")
     if not path.is_file():
         raise ValueError(f"strategy path is not a file: {path}")
     if path.stat().st_size > _MAX_FILE_BYTES:
         raise ValueError(f"strategy file is too large: {path}")
-    return True
+    return None
 
 
-def _check_directory(path: Path, allowed: set[str], *, optional: bool = False) -> bool:
-    if path.is_symlink():
-        raise ValueError(f"symlinks are not allowed in strategies: {path}")
-    if not path.exists():
-        if optional:
-            return False
-        raise ValueError(f"missing strategy directory: {path}")
-    if not path.is_dir():
-        raise ValueError(f"strategy path is not a directory: {path}")
-    for child in path.iterdir():
-        if child.name == ".DS_Store" and child.is_file() and not child.is_symlink():
+def _check_strategy_tree(directory: Path) -> None:
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f"strategy must be a real directory: {directory}")
+    _real_file(directory / "config.json")
+    for path in directory.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"symlinks are not allowed in strategies: {path}")
+        if path.name == ".DS_Store" and path.is_file():
             continue
-        if child.is_symlink() or child.name not in allowed:
-            raise ValueError(f"unknown or linked strategy entry: {child}")
-    return True
+        if path.is_dir():
+            if path.name.startswith("."):
+                raise ValueError(f"unknown strategy directory: {path}")
+        elif path != directory / "config.json" and (not path.is_file() or path.suffix != ".md"):
+            raise ValueError(f"unknown strategy entry: {path}")
 
 
-def _read_config(path: Path, *, required: bool) -> dict[str, Any]:
-    if not _real_file(path, optional=not required):
-        return {}
+def _unique_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key in strategy JSON")
+        result[key] = value
+    return result
+
+
+def _read_config(path: Path) -> dict[str, Any]:
+    _real_file(path)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_unique_keys,
+        )
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"invalid strategy JSON: {path}") from exc
     if not isinstance(data, dict):
         raise ValueError(f"strategy config must be an object: {path}")
+    _check_json(data)
     return data
 
 
-def _read_prompts(path: Path, *, required: bool) -> dict[str, str]:
-    if not _check_directory(path, {f"{name}.md" for name in PROMPT_NAMES}, optional=not required):
-        return {}
-    prompts = {}
-    for name in PROMPT_NAMES:
-        file = path / f"{name}.md"
-        if _real_file(file, optional=not required):
-            try:
-                body = file.read_text(encoding="utf-8").strip()
-            except UnicodeError as exc:
-                raise ValueError(f"invalid UTF-8 prompt: {file}") from exc
-            if not body:
-                raise ValueError(f"empty strategy prompt: {file}")
-            prompts[name] = body
-    return prompts
+_SECRET_KEY = re.compile(
+    r"(secret|password|private.?key|api.?key|(?:access|auth|refresh).?token|^token$|credential)",
+    re.I,
+)
+
+
+_SECRET_VALUE = re.compile(
+    r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|\bsk-(?:proj-)?[a-zA-Z0-9_-]{28,}"
+)
+
+
+def _check_json(value: Any, key: str = "") -> None:
+    if _SECRET_KEY.search(key):
+        raise ValueError(f"secret field is not permitted in strategy config: {key}")
+    if isinstance(value, dict):
+        for child_key, child in value.items():
+            _check_json(child, child_key)
+    elif isinstance(value, list):
+        for child in value:
+            _check_json(child)
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("nonfinite strategy value")
+    elif isinstance(value, str) and (value.startswith("sk-") or _SECRET_VALUE.search(value)):
+        raise ValueError("secret value is not permitted in strategy config")
+
+
+def _prompt_path(directory: Path, reference: str) -> Path:
+    if not isinstance(reference, str) or not reference or "\\" in reference or ":" in reference:
+        raise ValueError("invalid prompt path")
+    parts = reference.removeprefix("./").split("/")
+    if (
+        PurePosixPath(reference).is_absolute()
+        or any(part in ("", ".", "..") or part.startswith(".") for part in parts)
+        or not reference.endswith(".md")
+    ):
+        raise ValueError("prompt path must be a relative .md path within its strategy")
+    path = directory
+    for part in parts[:-1]:
+        path = path / part
+        if path.is_symlink() or not path.is_dir():
+            raise ValueError(f"prompt directory must be real: {path}")
+    path = path / parts[-1]
+    _real_file(path)
+    return path
+
+
+def _declared_prompts(config: dict[str, Any], directory: Path) -> dict[str, str]:
+    references = config.get("prompts", {})
+    if not isinstance(references, dict) or set(references) - set(PROMPT_NAMES):
+        raise ValueError("prompts must map known stages to relative .md paths")
+    contents = {}
+    for stage, reference in references.items():
+        file = _prompt_path(directory, reference)
+        try:
+            body = file.read_text(encoding="utf-8").strip()
+        except UnicodeError as exc:
+            raise ValueError(f"invalid UTF-8 prompt: {file}") from exc
+        if not body:
+            raise ValueError(f"empty strategy prompt: {file}")
+        if _SECRET_VALUE.search(body):
+            raise ValueError("secret value is not permitted in a prompt")
+        contents[stage] = body
+    return contents
 
 
 def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
     merged = dict(base)
     for key, value in override.items():
-        if key not in base:
-            raise ValueError(f"unknown strategy config key: {key}")
-        if isinstance(base[key], dict):
-            if not isinstance(value, dict):
-                raise ValueError(f"strategy config section must be an object: {key}")
+        if key in base and isinstance(base[key], dict) and isinstance(value, dict):
             merged[key] = _merge(base[key], value)
         else:
             merged[key] = value
@@ -172,28 +225,21 @@ def load_variant(name: str = "production", root: Path | str | None = None) -> Va
         raise ValueError("invalid strategy variant name")
     base = _root(root)
     production = base / "production"
-    _check_directory(production, {"config.json", "prompts"})
-    config = _read_config(production / "config.json", required=True)
-    prompts = _read_prompts(production / "prompts", required=True)
+    _check_strategy_tree(production)
+    config = _read_config(production / "config.json")
+    prompts = _declared_prompts(config, production)
+    if set(prompts) != set(PROMPT_NAMES):
+        raise ValueError("production must declare every prompt stage")
     if name != "production":
         variant = base / name
-        _check_directory(variant, {"config.json", "prompts"})
-        config_override = _read_config(variant / "config.json", required=False)
-        prompt_override = _read_prompts(variant / "prompts", required=False)
+        _check_strategy_tree(variant)
+        config_override = _read_config(variant / "config.json")
+        prompt_override = _declared_prompts(config_override, variant)
         config = _merge(config, config_override)
         prompts.update(prompt_override)
+    if set(config.get("prompts", {})) != set(PROMPT_NAMES):
+        raise ValueError("resolved strategy is missing prompt references")
     validated = _Config.model_validate(config).model_dump()
-    # model_validate accepts IEEE finite numbers only; canonical JSON is the final guard.
-    if any(
-        not math.isfinite(value)
-        for value in (
-            validated["policy"]["min_edge"],
-            validated["policy"]["fee"],
-            validated["policy"]["max_cost"],
-            validated["screening"]["min_volume"],
-        )
-    ):
-        raise ValueError("strategy values must be finite")
     return _freeze(name, validated, prompts)
 
 
@@ -253,4 +299,26 @@ def create_variant(name: str, stage: str | None = None, root: Path | str | None 
         prompts = path / "prompts"
         prompts.mkdir()
         (prompts / f"{stage}.md").write_text(production.prompts[stage] + "\n", encoding="utf-8")
+        (path / "config.json").write_text(
+            json.dumps({"prompts": {stage: f"prompts/{stage}.md"}}, indent=2) + "\n",
+            encoding="utf-8",
+        )
     return path
+
+
+def policy_kwargs(config: dict) -> dict:
+    """Pass only recognized policy settings to the execution Policy dataclass."""
+    fields = ("min_edge", "fee", "max_age", "max_cost", "estimator")
+    validated = _Config.model_validate(config)
+    policy = validated.policy.model_dump()
+    return {key: policy[key] for key in fields}
+
+
+def prompt_sources(variant: Variant, root: Path | str | None = None) -> dict[str, str]:
+    """Show the directory of the declaring config even when two file names coincide."""
+    base = _root(root)
+    declared = _read_config(base / variant.name / "config.json").get("prompts", {})
+    return {
+        stage: f"{variant.name if stage in declared else 'production'}/{reference}"
+        for stage, reference in variant.config["prompts"].items()
+    }
