@@ -90,7 +90,7 @@ class Engine:
                 features = self.pipeline.research(m, evidence, now)
                 action = "pass"
                 reason = "No eligible evidence"
-                if features.get("evidence"):
+                if features.get("evidence") or features.get("intrinsic_research"):
                     prediction = self.pipeline.predict(m, features, now)
                     if not 0 <= prediction <= 1:
                         raise ValueError("bad probability")

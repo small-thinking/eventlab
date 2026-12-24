@@ -1,0 +1,1 @@
+Extract decision-relevant features from the supplied research text and event question. Preserve uncertainty, distinguish evidence from conjecture, and identify which claims are time-sensitive or unsupported. Do not add facts that are absent from the research text, and do not estimate a probability. Return only the fields required by the supplied Pydantic output schema.

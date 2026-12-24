@@ -8,6 +8,12 @@
 __pycache__/
 *.pyc
 *.pem
+*.p8
+*.p12
+*.der
+kalshi-*.txt
+*.env
+*.forecasts.json
 *.key
 *.sqlite*
 *.db*

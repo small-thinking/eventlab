@@ -237,7 +237,7 @@
             </div>
             <form id="backtest-form" class="test-form">
               <div class="field">
-                <label for="run-name">VARIANT NAME</label
+                <label for="run-name">REPLAY NAME</label
                 ><input
                   id="run-name"
                   name="name"
@@ -246,6 +246,10 @@
                   placeholder="e.g. Conservative edge"
                   required
                 />
+              </div>
+              <div class="field variant-field">
+                <label for="replay-variant">STRATEGY VERSION</label>
+                <select id="replay-variant" name="variant"></select>
               </div>
               <div class="field estimator-field">
                 <label for="estimator">PROBABILITY MODEL</label
@@ -273,6 +277,14 @@
                 <span>Run replay</span><span aria-hidden="true">↗</span>
               </button>
             </form>
+            <div id="variant-inheritance" class="variant-inheritance"></div>
+            <div class="forecast-control">
+              <div class="field">
+                <label for="forecast-set">FORECAST SOURCE</label>
+                <select id="forecast-set" name="forecast_set" form="backtest-form"></select>
+              </div>
+              <p id="forecast-note">Offline replay uses archived signals and makes no LLM calls.</p>
+            </div>
             <details class="cutoff">
               <summary>Decision cutoff · UTC (optional)</summary>
               <label
@@ -300,6 +312,8 @@
               <div id="baseline-card" class="result-card"></div>
               <div id="challenger-card" class="result-card"></div>
             </section>
+            <section id="run-version-panel" class="panel version-panel"></section>
+            <section id="probability-panel" class="panel probability-panel"></section>
             <section class="panel chart-panel">
               <div class="panel-header">
                 <div>

@@ -163,7 +163,7 @@ class StageModels:
 
     @classmethod
     def from_env(cls):
-        default = os.getenv("OPENAI_MODEL", "").strip() or "gpt-6-luna"
+        default = os.getenv("OPENAI_MODEL", "").strip() or "gpt-6.2-sol"
 
         def stage(name: str):
             return os.getenv(f"OPENAI_{name}_MODEL", "").strip() or default
@@ -179,17 +179,23 @@ class ReasoningPipeline:
     client: Any = None
     models: StageModels = field(default_factory=StageModels.from_env)
 
+    screening: dict = field(default_factory=dict)
+
     def add_source(self, source: EvidenceSource) -> None:
         self.sources.append(source)
 
     def screen(self, market: dict[str, Any], now: int) -> dict[str, Any]:
-        if float(market.get("volume") or 0) < 100:
-            return {"action": "skip", "reason": "volume below 100", "delay_seconds": 0}
-        if int(market["closes_at"]) - now > 7 * 86400:
+        volume = self.screening.get("min_volume", 100)
+        horizon = self.screening.get("horizon_days", 7)
+        if float(market.get("volume") or 0) < volume:
+            return {"action": "skip", "reason": f"volume below {volume:g}", "delay_seconds": 0}
+        if int(market["closes_at"]) - now > horizon * 86400:
             return {
                 "action": "defer",
-                "reason": "more than seven days to close",
-                "delay_seconds": 3600,
+                "reason": "more than seven days to close"
+                if horizon == 7
+                else f"more than {horizon} days to close",
+                "delay_seconds": self.screening.get("delay_seconds", 3600),
             }
         if self.backend == "openai" and not self.replay:
             _assert_external_safe(market)

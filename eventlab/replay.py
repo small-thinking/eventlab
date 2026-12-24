@@ -9,8 +9,10 @@ from pathlib import Path
 
 from .dataset import Dataset
 from .engine import Engine, Policy
+from .intrinsic import ForecastSet, RecordedPipeline
 from .reasoning import build_pipeline
 from .store import Store
+from .variants import Variant, load_variant
 
 
 def revision():
@@ -19,9 +21,23 @@ def revision():
 
 
 class Replay:
-    def __init__(self, data: Dataset, store: Store, policy: Policy):
+    def __init__(
+        self,
+        data: Dataset,
+        store: Store,
+        policy: Policy,
+        variant: Variant | None = None,
+        recording: ForecastSet | None = None,
+    ):
         self.data = data
-        self.engine = Engine(store, build_pipeline("offline", replay=True), policy)
+        variant = variant or load_variant()
+        if recording is not None:
+            recording.validate_for(data, variant)
+            pipeline = RecordedPipeline(recording, variant)
+        else:
+            pipeline = build_pipeline("offline", replay=True)
+            pipeline.screening = variant.config["screening"]
+        self.engine = Engine(store, pipeline, policy)
         self.s = store
         self.snapshots = defaultdict(list)
         self.settlements = defaultdict(list)
@@ -66,16 +82,26 @@ class Replay:
                 self.engine.drain(timestamp, self.data.evidence_at)
 
 
-def run(data: Dataset, name: str, policy: Policy, cutoff: int | None = None):
+def run(
+    data: Dataset,
+    name: str,
+    policy: Policy,
+    cutoff: int | None = None,
+    *,
+    variant: Variant | None = None,
+    recording: ForecastSet | None = None,
+):
+    variant = variant or load_variant()
     store = Store()
     try:
-        replay = Replay(data, store, policy)
+        replay = Replay(data, store, policy, variant, recording)
         timeline = data.timeline()
         # A frozen strategy may use settlement labels after the cutoff for scoring only.
         end = min(cutoff, timeline[-1]) if cutoff is not None else timeline[-1]
         if end < min(m.as_of for m in data.snapshots):
             raise ValueError("Cutoff predates every market in this archive")
         replay.advance(end)
+        decision_portfolio = store.portfolio()
         if cutoff is not None:
             with store.db:
                 for item in sorted(data.settlements, key=lambda item: item.settled_at):
@@ -104,13 +130,20 @@ def run(data: Dataset, name: str, policy: Policy, cutoff: int | None = None):
                 changes[order["settled_at"]] += order["pnl"]
         for t in sorted(changes):
             curve.append(dict(time=t, equity=round(curve[-1]["equity"] + changes[t], 6)))
-        if curve[-1]["time"] != timeline[-1]:
-            curve.append(dict(time=timeline[-1], equity=curve[-1]["equity"]))
+        curve_end = max(end, curve[-1]["time"])
+        if curve[-1]["time"] != curve_end:
+            curve.append(dict(time=curve_end, equity=curve[-1]["equity"]))
         return dict(
             name=name,
             dataset=data.label + (f" @ {cutoff}" if cutoff is not None else ""),
             cutoff=cutoff,
-            backend="offline",
+            decision_portfolio=decision_portfolio,
+            model_stages=list(recording.forecast.stages) if recording else [],
+            backend="intrinsic" if recording else "offline",
+            variant=variant.name,
+            fingerprint=variant.fingerprint,
+            snapshot=variant.snapshot(),
+            forecast_set=recording.id if recording else None,
             revision=revision(),
             min_edge=policy.min_edge,
             estimator=policy.estimator,

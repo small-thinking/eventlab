@@ -47,10 +47,48 @@
       .replace(/[^a-z0-9_-]/g, "");
   const arr = (value) => (Array.isArray(value) ? value : []);
   const badge = (value) => `<span class="badge ${cssClass(value)}">${esc(value || "unknown")}</span>`;
+  const shortId = (value) => String(value ?? "unknown").length > 16 ? `${String(value).slice(0, 12)}…` : String(value ?? "unknown");
+  const idCode = (value) => `<code title="${esc(value ?? "unknown")}">${esc(shortId(value))}</code>`;
   const pnlClass = (value) => (Number(value) > 0 ? "positive" : Number(value) < 0 ? "negative" : "");
   let state = null;
   let selectedDecision = null;
   let selectedRuns = [null, null];
+  let selectedVariant = null;
+  let selectedForecastSet = "";
+  let appliedVariantFingerprint = null;
+
+  const displayValue = (value) =>
+    value == null ? "—" : typeof value === "string" ? value : JSON.stringify(value);
+  function flatten(value, prefix = "") {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      return Object.entries(value).flatMap(([key, item]) => flatten(item, prefix ? `${prefix}.${key}` : key));
+    }
+    return [[prefix, value]];
+  }
+  function differences(left, right) {
+    const a = new Map(flatten(left || {}));
+    const b = new Map(flatten(right || {}));
+    return [...new Set([...a.keys(), ...b.keys()])]
+      .filter((key) => displayValue(a.get(key)) !== displayValue(b.get(key)))
+      .map((key) => ({ key, left: a.get(key), right: b.get(key) }));
+  }
+  const productionVariant = () =>
+    arr(state?.variants).find((v) => v.name === "production") || arr(state?.variants)[0];
+  const currentVariant = () =>
+    arr(state?.variants).find((v) => v.name === selectedVariant) || productionVariant();
+
+  function diffHtml(changes, leftLabel, rightLabel, prompt = false) {
+    if (!changes.length) return '<p class="diff-none">No differences.</p>';
+    return `<div class="version-diff-list">${changes
+      .map(({ key, left, right }) => {
+        const label = key.replaceAll("_", " ").replaceAll(".", " / ");
+        const values = `<div class="version-values"><div><small>${esc(leftLabel)}</small><pre>${esc(displayValue(left))}</pre></div><div><small>${esc(rightLabel)}</small><pre>${esc(displayValue(right))}</pre></div></div>`;
+        return prompt
+          ? `<details class="version-diff"><summary>${esc(label)} prompt changed</summary>${values}</details>`
+          : `<div class="version-diff"><strong>${esc(label)}</strong>${values}</div>`;
+      })
+      .join("")}</div>`;
+  }
 
   async function request(path, options = {}) {
     const response = await fetch(path, {
@@ -166,8 +204,11 @@
           `<div class="feature-item" title="${esc(value)}"><span class="feature-key">${esc(key)}</span><span class="feature-value">${esc(value)}</span></div>`,
       )
       .join("");
+    const summary = features.summary == null ? "" : displayValue(features.summary);
+    const rationale = features.rationale == null ? "" : displayValue(features.rationale);
+    const stageHtml = `<div class="decision-stages"><div class="feature-label">DECISION STAGES</div>${summary ? `<div class="stage-block"><small>SCREENING SUMMARY</small><p>${esc(summary)}</p></div>` : ""}${rationale ? `<div class="stage-block"><small>PROBABILITY RATIONALE</small><p>${esc(rationale)}</p></div>` : ""}${features.intrinsic_research != null ? `<details class="json-details stage-research"><summary>Inspect intrinsic research</summary><pre>${esc(JSON.stringify(features.intrinsic_research, null, 2))}</pre></details>` : ""}${!summary && !rationale && features.intrinsic_research == null ? '<p class="diff-none">No staged reasoning recorded for this decision.</p>' : ""}</div>`;
     $("decision-content").innerHTML =
-      `<div class="decision-market">${esc(decision.title || decision.ticker || "Market decision")}<small>${esc(decision.ticker || "")} · ${esc(dateTime(decision.created_at))}</small></div><div class="decision-action"><div>${badge(decision.action)}</div><span>Model probability <strong>${pct(decision.probability)}</strong></span></div><p class="decision-reason">${esc(decision.reason || "No rationale recorded.")}</p><p class="reasoning">${esc(features.rationale || features.summary || "")}</p><div class="features-wrap"><div class="feature-label">INPUT FEATURES</div><div class="features-list">${featureHtml}</div></div><details class="json-details"><summary>Inspect raw feature JSON</summary><pre>${esc(JSON.stringify(decision.features || {}, null, 2))}</pre></details>`;
+      `<div class="decision-market">${esc(decision.title || decision.ticker || "Market decision")}<small>${esc(decision.ticker || "")} · ${esc(dateTime(decision.created_at))}</small></div><div class="decision-action"><div>${badge(decision.action)}</div><span>Model probability <strong>${pct(decision.probability)}</strong></span></div><p class="decision-reason">${esc(decision.reason || "No rationale recorded.")}</p>${stageHtml}<div class="features-wrap"><div class="feature-label">INPUT FEATURES</div><div class="features-list">${featureHtml}</div></div><details class="json-details"><summary>Inspect raw feature JSON</summary><pre>${esc(JSON.stringify(decision.features || {}, null, 2))}</pre></details>`;
   }
 
   function renderPositions() {
@@ -210,6 +251,53 @@
   function runOption(run) {
     return `<option value="${esc(run.id)}">${esc(run.name || `Run ${run.id}`)} · ${esc(run.dataset || "dataset")}</option>`;
   }
+  function renderVariantControls() {
+    const variants = arr(state.variants);
+    const production = productionVariant();
+    if (!variants.some((v) => v.name === selectedVariant)) selectedVariant = production?.name || "production";
+    $("replay-variant").innerHTML = variants.length
+      ? variants.map((v) => `<option value="${esc(v.name)}" title="${esc(v.fingerprint || "unversioned")}">${esc(v.name)} · ${esc(shortId(v.fingerprint))}</option>`).join("")
+      : '<option value="production">Production</option>';
+    $("replay-variant").value = selectedVariant;
+    const variant = currentVariant();
+    if (variant && appliedVariantFingerprint !== `${variant.name}|${variant.fingerprint}`) {
+      const policy = variant.config?.policy || {};
+      if (policy.min_edge != null) $("min-edge").value = String(policy.min_edge);
+      if (["mean", "shrink"].includes(policy.estimator)) $("estimator").value = policy.estimator;
+      appliedVariantFingerprint = `${variant.name}|${variant.fingerprint}`;
+    }
+    const configChanges = production && variant ? differences(production.config, variant.config) : [];
+    const promptChanges = production && variant ? differences(production.prompts, variant.prompts) : [];
+    const policy = variant?.config?.policy || {};
+    const models = variant?.config?.models || {};
+    $("variant-inheritance").innerHTML = variant
+      ? `<div class="version-head"><div><span class="eyebrow">RESOLVED VERSION</span><h3>${esc(variant.name)}</h3><p>Fingerprint ${idCode(variant.fingerprint)} · Inherits the production configuration before version overrides.</p></div><span class="version-count">${number(configChanges.length)} config · ${number(promptChanges.length)} prompt changes</span></div><div class="resolved-chips"><span>Policy: ${esc(displayValue(policy.estimator || "mean"))} · ${pct(policy.min_edge)} minimum edge</span><span>Models: ${esc(Object.entries(models).map(([stage, model]) => `${stage} ${displayValue(model)}`).join(" · ") || "production defaults")}</span></div><details class="version-inspector"><summary>Inspect differences from production</summary><div class="version-inspector-body"><h4>CONFIGURATION</h4>${diffHtml(configChanges, "Production", variant.name)}<h4>PROMPTS</h4>${diffHtml(promptChanges, "Production", variant.name, true)}</div></details>`
+      : '<p class="diff-none">No version catalog is available. The production policy will be used.</p>';
+    renderForecastSets();
+  }
+
+  function renderForecastSets() {
+    const variant = currentVariant();
+    const compatible = arr(state.forecast_sets).filter((set) =>
+      set.dataset === state.dataset &&
+      (arr(set.compatible).includes(variant?.fingerprint) ||
+        (set.variant === variant?.name && set.fingerprint === variant?.fingerprint)),
+    );
+    const intrinsic = state.backend === "intrinsic";
+    if (!compatible.some((set) => String(set.id) === selectedForecastSet))
+      selectedForecastSet = intrinsic ? String(compatible[0]?.id || "") : "";
+    $("forecast-set").innerHTML = intrinsic
+      ? '<option value="" disabled>No compatible recorded forecasts</option>' + compatible.map((set) => `<option value="${esc(set.id)}" title="${esc(set.id)}">${esc(set.variant)} forecasts · ${number(set.count)} · ${esc(shortId(set.id))}</option>`).join("")
+      : '<option value="">Offline archived signals · no LLM calls</option>' + compatible.map((set) => `<option value="${esc(set.id)}" title="${esc(set.id)}">${esc(set.variant)} forecasts · ${number(set.count)} · ${esc(shortId(set.id))}</option>`).join("");
+    $("forecast-set").value = selectedForecastSet;
+    $("run-backtest").disabled = intrinsic && !selectedForecastSet;
+    $("forecast-note").textContent = selectedForecastSet
+      ? `Replays ${number(compatible.find((set) => String(set.id) === selectedForecastSet)?.count)} previously recorded intrinsic forecasts from ${compatible.find((set) => String(set.id) === selectedForecastSet)?.variant || "a compatible variant"}. This action makes no paid requests.`
+      : intrinsic
+        ? "No compatible recorded forecasts for this version. Intrinsic archives have no offline signals to replay; choose a version with a compatible capture."
+      : `Offline replay uses archived signals and makes no LLM calls. Prompt-only changes cannot affect this offline signal baseline.${compatible.length ? ` ${number(compatible.length)} compatible recorded forecast set${compatible.length === 1 ? " is" : "s are"} available.` : ""}`;
+  }
+
   function renderRunSelectors() {
     const runs = arr(state.runs);
     const ids = runs.map((run) => String(run.id));
@@ -232,14 +320,37 @@
           : "NO DATASET";
     $("sample-note").textContent = state.synthetic
       ? "Sample replay uses a small illustrative dataset. Results describe these events only and do not predict live performance."
-      : "Historical replay reflects the available imported events. Coverage and liquidity may differ from live markets.";
+      : state.backend === "intrinsic"
+        ? "Forward capture · Each temperature band belongs to one daily outcome. Results require settlement. The model used no weather feed."
+        : "Historical replay reflects the available imported events. Coverage and liquidity may differ from live markets.";
   }
 
   function resultCard(run, label) {
     const resolved = arr(run.orders).filter((order) => order.status !== "open");
     const wins = resolved.filter((order) => order.status === "won").length;
     const winRate = resolved.length ? `${Math.round((wins / resolved.length) * 100)}%` : "—";
-    return `<div class="result-header"><div><span class="result-tag">${esc(label)}</span><h3>${esc(run.name || `Run ${run.id}`)}</h3></div><span class="dataset-pill">${esc(run.backend || "offline")}</span></div><div class="result-dataset">${esc(run.dataset.split(" @ ")[0])} ${run.cutoff ? "· Through " + esc(dateTime(run.cutoff)) : ""} · Revision ${esc(run.revision || "unknown")} · Model ${esc(run.estimator || "mean")} · Edge ${pct(run.min_edge)} · ${number(run.predictions)} predictions</div><div class="result-hero"><strong class="${pnlClass(run.pnl)}">${signedMoney(run.pnl)}</strong><span>realized P&L / ${pct(Number(run.pnl) / Number(run.initial || 1))} return</span></div><div class="result-stats"><div class="result-stat"><small>Final equity</small><strong>${money(run.equity)}</strong></div><div class="result-stat"><small>Trades / win rate</small><strong>${number(arr(run.orders).length)} / ${winRate}</strong></div><div class="result-stat"><small>Brier / market</small><strong>${run.brier == null ? "—" : Number(run.brier).toFixed(3)} / ${run.market_brier == null ? "—" : Number(run.market_brier).toFixed(3)}</strong></div></div>`;
+    const pending = arr(run.orders).length > 0 && resolved.length === 0;
+    const scored = Number(run.predictions || 0);
+    const atCutoff = run.cutoff && run.decision_portfolio
+      ? `<p class="cutoff-portfolio">At cutoff: cash ${money(run.decision_portfolio.cash)} · open ${money(run.decision_portfolio.exposure)} · P&L ${signedMoney(run.decision_portfolio.pnl)} · Final equity includes later settlements.</p>`
+      : "";
+    return `<div class="result-header"><div><span class="result-tag">${esc(label)}</span><h3>${esc(run.name || `Run ${run.id}`)}</h3></div><span class="dataset-pill">${esc(run.backend || "offline")}</span></div><div class="result-dataset">${esc((run.dataset || "Unknown dataset").split(" @ ")[0])} ${run.cutoff ? "· Through " + esc(dateTime(run.cutoff)) : ""} · ${esc(run.variant || "production")} ${idCode(run.fingerprint)} · Revision ${idCode(run.revision)} · Model ${esc(run.estimator || "mean")} · Edge ${pct(run.min_edge)} · ${number(scored)} scored predictions${run.forecast_set ? ` · Forecast set ${idCode(run.forecast_set)}` : ""}</div>${atCutoff}<div class="result-hero"><strong class="${pending ? "muted-cell" : pnlClass(run.pnl)}">${pending ? "Pending" : signedMoney(run.pnl)}</strong><span>${pending ? "P&L awaits settlement" : `realized P&L / ${pct(Number(run.pnl) / Number(run.initial || 1))} return`}</span></div>${scored === 0 ? '<p class="score-pending">No scores yet. Brier scores are unknown until outcomes settle.</p>' : ""}<div class="result-stats"><div class="result-stat"><small>Final equity</small><strong>${money(run.equity)}</strong></div><div class="result-stat"><small>Trades / win rate</small><strong>${number(arr(run.orders).length)} / ${winRate}</strong></div><div class="result-stat"><small>Brier / market</small><strong>${run.brier == null ? "—" : Number(run.brier).toFixed(3)} / ${run.market_brier == null ? "—" : Number(run.market_brier).toFixed(3)}</strong></div></div>`;
+  }
+
+  function renderVersionComparison(a, b) {
+    const panel = $("run-version-panel");
+    const left = a.snapshot, right = b.snapshot;
+    if (!left || !right) {
+      panel.innerHTML = '<div class="panel-header"><div><div class="eyebrow">VERSION INSPECTION</div><h2>Historical configuration</h2></div></div><p class="version-fallback">A saved configuration snapshot is unavailable for one of these runs.</p>';
+      return;
+    }
+    const configChanges = differences(left.config, right.config);
+    const promptChanges = differences(left.prompts, right.prompts);
+    const offlineOnly = (a.backend || "offline") === "offline" && (b.backend || "offline") === "offline";
+    const promptNotice = offlineOnly && promptChanges.length
+      ? '<p class="version-caveat">These runs use offline archived signals. Prompt changes did not alter forecasts in this comparison; only replay policy and signal inputs can change trades.</p>'
+      : "";
+    panel.innerHTML = `<div class="panel-header"><div><div class="eyebrow">HISTORICAL SNAPSHOTS</div><h2>Version differences</h2></div><span class="panel-header-note">${number(configChanges.length)} config · ${number(promptChanges.length)} prompt changes</span></div><div class="version-compare-body"><div class="version-run-labels"><span>${esc(a.variant || "production")} ${idCode(a.fingerprint)}</span><span>${esc(b.variant || "production")} ${idCode(b.fingerprint)}</span></div>${promptNotice}<details class="version-inspector" ${configChanges.length || promptChanges.length ? "open" : ""}><summary>Inspect saved configuration and prompt differences</summary><div class="version-inspector-body"><h4>CONFIGURATION</h4>${diffHtml(configChanges, a.name || "Baseline", b.name || "Comparison")}<h4>PROMPTS</h4>${diffHtml(promptChanges, a.name || "Baseline", b.name || "Comparison", true)}</div></details></div>`;
   }
 
   function chartSvg(a, b) {
@@ -325,6 +436,46 @@
       : '<span class="muted-cell">No trade</span>';
   }
 
+  function latestForecasts(run) {
+    const byTicker = new Map();
+    arr(run.decisions).forEach((decision) => {
+      if (!decision.ticker || decision.probability == null || !Number.isFinite(Number(decision.probability))) return;
+      const previous = byTicker.get(decision.ticker);
+      if (!previous || Number(decision.created_at || 0) > Number(previous.created_at || 0) ||
+          (Number(decision.created_at || 0) === Number(previous.created_at || 0) && Number(decision.id || 0) > Number(previous.id || 0)))
+        byTicker.set(decision.ticker, decision);
+    });
+    return byTicker;
+  }
+  function tickerTrade(run, ticker) {
+    const orders = arr(run.orders).filter((order) => order.ticker === ticker);
+    if (!orders.length) return { label: "No trade", key: "none" };
+    return {
+      label: orders.map((order) => `${order.side} ${number(order.quantity)}${order.status !== "open" ? ` · ${order.status}` : ""}`).join(", "),
+      key: orders.map((order) => `${order.side}:${order.quantity}:${order.price}:${order.status}`).sort().join("|"),
+    };
+  }
+  function renderProbabilityComparison(a, b, sameDataset) {
+    const panel = $("probability-panel");
+    panel.hidden = !sameDataset;
+    if (!sameDataset) return;
+    const left = latestForecasts(a), right = latestForecasts(b);
+    const tickers = [...new Set([...left.keys(), ...right.keys()])].sort();
+    let changed = 0;
+    const rows = tickers.map((ticker) => {
+      const first = left.get(ticker), second = right.get(ticker);
+      const firstTrade = tickerTrade(a, ticker), secondTrade = tickerTrade(b, ticker);
+      const probabilityChanged = !first || !second || Math.abs(Number(first.probability) - Number(second.probability)) > 1e-9;
+      const tradeChanged = firstTrade.key !== secondTrade.key;
+      const change = probabilityChanged && tradeChanged ? "Forecast + trade" : probabilityChanged ? "Forecast" : tradeChanged ? "Trade" : "Same";
+      if (change !== "Same") changed++;
+      const delta = first && second ? (Number(second.probability) - Number(first.probability)) * 100 : null;
+      const deltaText = delta == null ? "—" : `${delta > 0 ? "+" : ""}${delta.toFixed(Math.abs(delta) < 0.05 && delta !== 0 ? 3 : 1)} pp`;
+      return `<tr><td class="market-cell"><strong>${esc(first?.title || second?.title || ticker)}</strong><small>${esc(ticker)}</small></td><td class="num">${pct(first?.probability)}</td><td class="num">${pct(second?.probability)}</td><td class="num ${pnlClass(delta)}">${esc(deltaText)}</td><td>${esc(firstTrade.label)}</td><td>${esc(secondTrade.label)}</td><td class="${change === "Same" ? "muted-cell" : "different"}">${esc(change)}</td></tr>`;
+    }).join("");
+    panel.innerHTML = `<div class="panel-header"><div><div class="eyebrow">FORECAST-LEVEL REVIEW</div><h2>Probabilities by ticker <span class="count-badge">${number(tickers.length)}</span></h2></div><span class="panel-header-note">Latest non-null decision · ${number(changed)} changed</span></div><p class="forecast-compare-note">Includes markets without trades. Scores require settled outcomes.</p><div class="table-scroll"><table><thead><tr><th>MARKET</th><th class="num">BASELINE YES P</th><th class="num">COMPARISON YES P</th><th class="num">Δ</th><th>BASELINE TRADE</th><th>COMPARISON TRADE</th><th>CHANGE</th></tr></thead><tbody>${rows || '<tr><td colspan="7" class="table-empty">No non-null probabilities recorded in either run.</td></tr>'}</tbody></table></div>`;
+  }
+
   function renderComparison() {
     const runs = arr(state.runs);
     const a = runs.find((run) => String(run.id) === String(selectedRuns[0]));
@@ -333,7 +484,9 @@
     if (!a || !b) return;
     $("baseline-card").innerHTML = resultCard(a, "BASELINE");
     $("challenger-card").innerHTML = resultCard(b, "COMPARISON");
+    renderVersionComparison(a, b);
     const sameDataset = a.dataset === b.dataset;
+    renderProbabilityComparison(a, b, sameDataset);
     const warning = sameDataset
       ? ""
       : `<div class="warning-inline">These runs use different datasets (${esc(a.dataset || "unknown")} and ${esc(b.dataset || "unknown")}). Trade differences and performance are not directly comparable.</div>`;
@@ -378,6 +531,7 @@
     $("mode-label").textContent = [(state.mode || "sample").replaceAll("_", " "), state.backend]
       .join(" · ")
       .toUpperCase();
+    $("step-button").querySelector("span").textContent = state.backend === "intrinsic" ? "Check settlements" : "Advance cycle";
     setMessage(
       "desk-message",
       state.last_error ? `Latest service warning: ${state.last_error}` : "",
@@ -388,6 +542,7 @@
     renderDecision();
     renderPositions();
     renderOrders();
+    renderVariantControls();
     renderRunSelectors();
     renderComparison();
   }
@@ -415,6 +570,16 @@
     selectedDecision = event.target.value;
     renderDecision();
   });
+  $("replay-variant").addEventListener("change", (event) => {
+    selectedVariant = event.target.value;
+    selectedForecastSet = "";
+    appliedVariantFingerprint = null;
+    renderVariantControls();
+  });
+  $("forecast-set").addEventListener("change", (event) => {
+    selectedForecastSet = event.target.value;
+    renderForecastSets();
+  });
   $("variant-a").addEventListener("change", (event) => {
     selectedRuns[0] = event.target.value;
     renderComparison();
@@ -426,17 +591,19 @@
   $("step-button").addEventListener("click", async () => {
     const button = $("step-button");
     button.disabled = true;
-    button.querySelector("span").textContent = "Advancing…";
+    button.querySelector("span").textContent = state?.backend === "intrinsic" ? "Checking…" : "Advancing…";
     try {
+      const previousDataset = state.dataset;
       state = await request("/api/step", { method: "POST", body: "{}" });
+      if (state.backend === "intrinsic" && state.dataset !== previousDataset) selectedRuns = [null, null];
       render();
       if (!state.last_error)
-        setMessage("desk-message", `Cycle advanced. Portfolio updated as of ${dateTime(state.now)}.`);
+        setMessage("desk-message", state.backend === "intrinsic" ? `Checked for settlements. No new model calls.` : `Cycle advanced. Portfolio updated as of ${dateTime(state.now)}.`);
     } catch (error) {
       setMessage("desk-message", error.message, true);
     } finally {
       button.disabled = false;
-      button.querySelector("span").textContent = "Advance cycle";
+      button.querySelector("span").textContent = state?.backend === "intrinsic" ? "Check settlements" : "Advance cycle";
     }
   });
   $("backtest-form").addEventListener("submit", async (event) => {
@@ -447,7 +614,14 @@
     const name = $("run-name").value.trim();
     const min_edge = Number($("min-edge").value);
     const estimator = $("estimator").value;
+    const variant = selectedVariant || "production";
     const cutoff = $("cutoff").value ? Date.parse($("cutoff").value + "Z") / 1000 : null;
+    if (state?.backend === "intrinsic" && !selectedForecastSet) {
+      setMessage("backtest-message", "Select a version with compatible recorded forecasts. This archive has no offline signals.", true);
+      button.disabled = true;
+      button.querySelector("span").textContent = "Run replay";
+      return;
+    }
     if (!name || !Number.isFinite(min_edge) || min_edge < 0 || min_edge > 1) {
       setMessage("backtest-message", "Enter a name and an edge threshold between 0 and 1.", true);
       button.disabled = false;
@@ -456,11 +630,11 @@
     }
     try {
       const oldFirst = arr(state?.runs).find(
-        (r) => (r.cutoff ?? null) === cutoff && r.dataset.split(" @ ")[0] === state.dataset,
+        (r) => (r.cutoff ?? null) === cutoff && (r.dataset || "").split(" @ ")[0] === state.dataset,
       )?.id;
       state = await request("/api/backtests", {
         method: "POST",
-        body: JSON.stringify({ name, min_edge, estimator, cutoff }),
+        body: JSON.stringify({ name, min_edge, estimator, cutoff, variant, ...(selectedForecastSet ? { forecast_set: selectedForecastSet } : {}) }),
       });
       selectedRuns = [oldFirst ?? state.runs?.[1]?.id, state.runs?.[0]?.id];
       render();
@@ -468,7 +642,7 @@
     } catch (error) {
       setMessage("backtest-message", error.message, true);
     } finally {
-      button.disabled = false;
+      button.disabled = state?.backend === "intrinsic" && !selectedForecastSet;
       button.querySelector("span").textContent = "Run replay";
     }
   });

@@ -1,0 +1,1 @@
+Estimate a calibrated distribution for the daily maximum from the structured features. Return the mean and standard deviation in degrees Fahrenheit of a normal prior, and a short rationale. Preserve day-to-day variability and reflect uncertainty where observations are missing. Do not use market prices or assume an outcome.

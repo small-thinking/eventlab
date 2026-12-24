@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Prediction market research, paper trading, and reproducible replay"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=45",
     "fastapi>=0.116,<1",
     "httpx>=0.28,<1",
     "openai>=2.15,<3",

@@ -1,0 +1,1 @@
+Estimate the mean and standard deviation in degrees Fahrenheit of a normal prior from the supplied features. With no live observations, use the seasonal base rate and widen the day-to-day standard deviation by 30% for uncertainty. Explain the adjustment briefly. Do not use market prices or assume an outcome.
