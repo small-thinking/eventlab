@@ -1,0 +1,27 @@
+{
+  "models": {
+    "screening": "gpt-6.2-sol",
+    "research": "gpt-6.2-sol",
+    "feature": "gpt-6.2-sol",
+    "probability": "gpt-6.2-sol"
+  },
+  "prompts": {
+    "screening": "prompts/screening.md",
+    "research": "prompts/research.md",
+    "feature": "prompts/feature.md",
+    "probability": "prompts/probability.md"
+  },
+  "policy": {
+    "min_edge": 0.05,
+    "fee": 0.01,
+    "max_age": 300,
+    "max_cost": 25.0,
+    "estimator": "mean"
+  },
+  "screening": {
+    "min_volume": 100.0,
+    "horizon_days": 7,
+    "delay_seconds": 3600
+  },
+  "reasoning_effort": "low"
+}

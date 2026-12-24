@@ -1,0 +1,642 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f5f6f2" />
+    <link rel="icon" href="data:," />
+    <title>EventLab · Research Desk</title>
+    <link rel="stylesheet" href="/static/style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" aria-label="Primary navigation">
+        <a class="brand" href="#desk" aria-label="EventLab home"
+          ><span class="brand-mark" aria-hidden="true">E<span>·</span></span
+          ><span>eventlab<small>RESEARCH DESK</small></span></a
+        >
+        <div class="side-section-label">WORKSPACE</div>
+        <nav class="side-nav">
+          <button class="nav-item active" aria-label="Live desk" data-view="desk" type="button">
+            <span class="nav-icon">◫</span><span class="nav-long">Live desk</span
+            ><span class="nav-short">Desk</span><span class="nav-key">01</span>
+          </button>
+          <button class="nav-item" aria-label="Backtests" data-view="backtests" type="button">
+            <span class="nav-icon">◷</span><span class="nav-long">Backtests</span
+            ><span class="nav-short">Backtests</span><span class="nav-key">02</span>
+          </button>
+          <button class="nav-item" aria-label="Forward tests" data-view="forward" type="button">
+            <span class="nav-icon">↗</span><span class="nav-long">Forward tests</span
+            ><span class="nav-short">Forward</span><span class="nav-key">03</span>
+          </button>
+        </nav>
+        <div class="side-bottom">
+          <span class="status-dot"></span><span>Paper environment</span
+          ><small>Simulated capital · no live orders</small>
+        </div>
+      </aside>
+
+      <main class="main-content">
+        <header class="topbar">
+          <div class="breadcrumb">
+            WORKSPACE <span>/</span> <strong id="breadcrumb-current">LIVE DESK</strong>
+          </div>
+          <div class="topbar-right">
+            <span id="data-asof">Awaiting data</span
+            ><button
+              id="refresh-button"
+              class="icon-button"
+              type="button"
+              title="Refresh data"
+              aria-label="Refresh data"
+            >
+              ↻
+            </button>
+          </div>
+        </header>
+
+        <section id="desk-view" class="view active" aria-labelledby="desk-title">
+          <div class="page-heading">
+            <div>
+              <div class="eyebrow">PAPER TRADING / OPERATIONS</div>
+              <h1 id="desk-title">The live desk<span class="heading-period">.</span></h1>
+              <p class="lede">
+                Track the queue, review forecasts and follow paper trades through settlement.
+              </p>
+            </div>
+            <div class="heading-actions">
+              <span class="environment-pill"
+                ><span class="status-dot"></span><span id="mode-label">SIMULATION</span></span
+              ><button id="step-button" class="primary-button" type="button">
+                <span>Advance cycle</span><span aria-hidden="true">↗</span>
+              </button>
+            </div>
+          </div>
+          <div id="desk-message" class="message" role="status" hidden></div>
+
+          <section class="metrics-grid" aria-label="Portfolio summary">
+            <article class="metric-card primary">
+              <div class="metric-head">
+                <span>Portfolio value</span><span class="metric-index">01 / 04</span>
+              </div>
+              <div id="metric-equity" class="metric-value">—</div>
+              <div id="metric-equity-sub" class="metric-note">Cash + marked positions</div>
+              <div class="metric-rule"></div>
+            </article>
+            <article class="metric-card">
+              <div class="metric-head">
+                <span>Available cash</span><span class="metric-index">02 / 04</span>
+              </div>
+              <div id="metric-cash" class="metric-value">—</div>
+              <div id="metric-cash-sub" class="metric-note">Ready for paper orders</div>
+              <div class="metric-rule"></div>
+            </article>
+            <article class="metric-card">
+              <div class="metric-head">
+                <span>Realized P&amp;L</span><span class="metric-index">03 / 04</span>
+              </div>
+              <div id="metric-pnl" class="metric-value">—</div>
+              <div id="metric-pnl-sub" class="metric-note">Realized + unrealized</div>
+              <div class="metric-rule"></div>
+            </article>
+            <article class="metric-card">
+              <div class="metric-head">
+                <span>Active positions</span><span class="metric-index">04 / 04</span>
+              </div>
+              <div id="metric-positions" class="metric-value">—</div>
+              <div id="metric-positions-sub" class="metric-note">Open exposures</div>
+              <div class="metric-rule"></div>
+            </article>
+          </section>
+
+          <section class="desk-grid">
+            <article class="panel queue-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="eyebrow">OPPORTUNITY PIPELINE</div>
+                  <h2>Event queue <span id="queue-count" class="count-badge">—</span></h2>
+                </div>
+                <div class="panel-header-note">Next review and screening decision</div>
+              </div>
+              <div class="filter-bar">
+                <input
+                  id="queue-search"
+                  type="search"
+                  placeholder="Search markets or reasons"
+                  aria-label="Search event queue"
+                /><select id="queue-status" aria-label="Filter queue status">
+                  <option value="all">All statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="deferred">Deferred</option>
+                  <option value="running">Running</option>
+                  <option value="done">Done</option>
+                  <option value="skipped">Skipped</option>
+                  <option value="failed">Failed</option>
+                </select>
+              </div>
+              <div id="queue-list" class="queue-list">
+                <div class="empty-state">Loading event queue…</div>
+              </div>
+            </article>
+            <article class="panel decision-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="eyebrow">SIGNAL INSPECTION</div>
+                  <h2>Decision lens</h2>
+                </div>
+                <select id="decision-select" aria-label="Choose decision"></select>
+              </div>
+              <div id="decision-content" class="decision-content">
+                <div class="empty-state">Loading decision features…</div>
+              </div>
+            </article>
+          </section>
+
+          <section class="panel positions-panel">
+            <div class="panel-header">
+              <div>
+                <div class="eyebrow">PORTFOLIO / EXPOSURE</div>
+                <h2>Positions <span id="positions-count" class="count-badge">—</span></h2>
+              </div>
+              <span class="panel-header-note">Open orders held at cost</span>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>MARKET</th>
+                    <th>SIDE</th>
+                    <th class="num">SHARES</th>
+                    <th class="num">ENTRY PRICE</th>
+                    <th class="num">YES MODEL P</th>
+                    <th class="num">COST BASIS</th>
+                    <th class="num">P&amp;L</th>
+                  </tr>
+                </thead>
+                <tbody id="positions-body">
+                  <tr>
+                    <td colspan="7" class="table-empty">Loading positions…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="panel orders-panel">
+            <div class="panel-header">
+              <div>
+                <div class="eyebrow">EXECUTION LEDGER</div>
+                <h2>Paper orders <span id="orders-count" class="count-badge">—</span></h2>
+              </div>
+              <div class="filter-bar compact">
+                <input
+                  id="orders-search"
+                  type="search"
+                  placeholder="Search orders"
+                  aria-label="Search paper orders"
+                /><select id="orders-status" aria-label="Filter order status">
+                  <option value="all">All statuses</option>
+                  <option value="open">Open</option>
+                  <option value="won">Won</option>
+                  <option value="lost">Lost</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>TIME</th>
+                    <th>MARKET / EVENT</th>
+                    <th>SIDE</th>
+                    <th>STATUS</th>
+                    <th class="num">QTY</th>
+                    <th class="num">PRICE</th>
+                    <th class="num">COST / P&amp;L</th>
+                  </tr>
+                </thead>
+                <tbody id="orders-body">
+                  <tr>
+                    <td colspan="7" class="table-empty">Loading paper orders…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <section id="backtests-view" class="view" aria-labelledby="backtests-title">
+          <div class="page-heading">
+            <div>
+              <div class="eyebrow">STRATEGY LAB / REPLAY</div>
+              <h1 id="backtests-title">Backtests<span class="heading-period">.</span></h1>
+              <p class="lede">
+                Replay two strategies on the same data, then compare returns and individual decisions.
+              </p>
+            </div>
+          </div>
+          <div id="backtest-message" class="message" role="status" hidden></div>
+          <div id="dataset-warning" class="message" role="status" hidden></div>
+          <section class="panel pair-composer">
+            <div class="panel-header">
+              <div>
+                <div class="eyebrow">NEW COMPARISON</div>
+                <h2>Choose strategies and data</h2>
+              </div>
+              <span class="dataset-pill">PAPER REPLAY</span>
+            </div>
+            <form id="backtest-form" class="pair-form">
+              <div class="field">
+                <label id="control-label" for="control-picker">CONTROL</label>
+                <div class="pair-picker" data-picker="control-select">
+                  <select
+                    id="control-select"
+                    class="pair-native-select"
+                    required
+                    tabindex="-1"
+                    aria-hidden="true"
+                  ></select>
+                  <button
+                    id="control-picker"
+                    aria-controls="control-picker-list"
+                    disabled
+                    class="pair-picker-button"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-labelledby="control-label control-picker-value"
+                  >
+                    <span id="control-picker-value" class="pair-picker-value">Loading strategies…</span
+                    ><span class="pair-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div
+                    id="control-picker-list"
+                    class="pair-picker-list"
+                    role="listbox"
+                    aria-labelledby="control-label"
+                    hidden
+                  ></div>
+                </div>
+              </div>
+              <div class="field">
+                <label id="test-label" for="test-picker">TEST</label>
+                <div class="pair-picker" data-picker="test-select">
+                  <select
+                    id="test-select"
+                    class="pair-native-select"
+                    required
+                    tabindex="-1"
+                    aria-hidden="true"
+                  ></select>
+                  <button
+                    id="test-picker"
+                    aria-controls="test-picker-list"
+                    disabled
+                    class="pair-picker-button"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-labelledby="test-label test-picker-value"
+                  >
+                    <span id="test-picker-value" class="pair-picker-value">Loading strategies…</span
+                    ><span class="pair-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div
+                    id="test-picker-list"
+                    class="pair-picker-list"
+                    role="listbox"
+                    aria-labelledby="test-label"
+                    hidden
+                  ></div>
+                </div>
+              </div>
+              <div class="field">
+                <label id="dataset-label" for="dataset-picker">DATASET</label>
+                <div class="pair-picker" data-picker="dataset-select">
+                  <select
+                    id="dataset-select"
+                    class="pair-native-select"
+                    required
+                    tabindex="-1"
+                    aria-hidden="true"
+                  ></select>
+                  <button
+                    id="dataset-picker"
+                    aria-controls="dataset-picker-list"
+                    disabled
+                    class="pair-picker-button"
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded="false"
+                    aria-labelledby="dataset-label dataset-picker-value"
+                  >
+                    <span id="dataset-picker-value" class="pair-picker-value">Loading datasets…</span
+                    ><span class="pair-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div
+                    id="dataset-picker-list"
+                    class="pair-picker-list"
+                    role="listbox"
+                    aria-labelledby="dataset-label"
+                    hidden
+                  ></div>
+                </div>
+              </div>
+              <button id="run-backtest" class="primary-button" type="submit" disabled>
+                <span>Start backtest</span><span aria-hidden="true">↗</span>
+              </button>
+            </form>
+            <p id="pair-form-note" class="pair-form-note">
+              Backtests use stored data. No paid model calls or live orders.
+            </p>
+            <button id="pair-retry" class="text-button pair-retry" type="button" hidden>
+              Retry loading
+            </button>
+          </section>
+          <details id="dataset-library" class="panel utility-details">
+            <summary>
+              <span
+                ><span class="eyebrow">DATA MANAGEMENT</span
+                ><strong>Dataset library · Create or delete</strong></span
+              ><span class="utility-toggle">Open ↗</span>
+            </summary>
+            <div class="utility-body">
+              <p class="form-hint">
+                Choose 1–91 inclusive New York dates through today for Kalshi NYC high temperature
+                (KXHIGHNY). Today is provisional. Regenerate a range later to refresh incomplete days and
+                settlements.
+              </p>
+              <form id="dataset-form" class="dataset-form">
+                <div class="field">
+                  <label for="dataset-name">DATASET NAME <span class="optional">OPTIONAL</span></label
+                  ><input
+                    id="dataset-name"
+                    type="text"
+                    maxlength="80"
+                    placeholder="Auto-named from dates"
+                  />
+                </div>
+                <div class="field">
+                  <label for="dataset-start">START · NYC DAY</label
+                  ><input id="dataset-start" type="date" required />
+                </div>
+                <div class="field">
+                  <label for="dataset-end">END · NYC DAY</label
+                  ><input id="dataset-end" type="date" required />
+                </div>
+                <button id="generate-dataset" class="secondary-button" type="submit">
+                  Generate dataset
+                </button>
+              </form>
+              <button id="dataset-defaults" class="text-button" type="button">
+                Use default dates (through today)
+              </button>
+              <div id="dataset-jobs" class="dataset-jobs"></div>
+              <div id="dataset-list" class="dataset-list"></div>
+            </div>
+          </details>
+          <details id="strategy-details" class="panel utility-details">
+            <summary>
+              <span
+                ><span class="eyebrow">REFERENCE</span
+                ><strong>Inspect strategy settings and prompts</strong></span
+              ><span class="utility-toggle">Open ↗</span>
+            </summary>
+            <div class="utility-body">
+              <div class="field">
+                <label for="strategy-select">STRATEGY</label
+                ><select id="strategy-select"></select>
+              </div>
+              <div id="strategy-inspector" class="strategy-inspector"></div>
+            </div>
+          </details>
+          <section class="results-heading">
+            <div>
+              <div class="eyebrow">SUBMITTED REPLAYS</div>
+              <h2>Backtest runs</h2>
+            </div>
+            <span class="panel-header-note">Select a row to inspect results</span>
+          </section>
+          <section class="panel run-list-panel">
+            <div class="table-scroll">
+              <table class="run-list-table">
+                <thead>
+                  <tr>
+                    <th>DATASET / RUN</th>
+                    <th>CONTROL → TEST</th>
+                    <th>STATUS</th>
+                    <th class="num">P&amp;L Δ</th>
+                    <th class="num">PROGRESS / ETA</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="backtest-list">
+                  <tr>
+                    <td colspan="6" class="table-empty">Loading backtests…</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section id="pair-results" class="pair-results" hidden>
+            <div id="pair-results-header" class="results-heading"></div>
+            <div id="pair-status" class="message" hidden></div>
+            <div id="pair-summary"></div>
+            <div id="pair-assumptions" class="assumptions"></div>
+            <section class="panel market-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="eyebrow">MARKET-BY-MARKET</div>
+                  <h2>Every decision <span id="market-count" class="count-badge">—</span></h2>
+                </div>
+                <div class="market-tools">
+                  <select id="market-filter" aria-label="Filter decisions">
+                    <option value="all">All contracts</option>
+                    <option value="different">Different trades</option>
+                    <option value="traded">Any trade</option>
+                    <option value="pending">Awaiting outcome</option>
+                    <option value="none">No trade</option>
+                  </select>
+                  <input
+                    id="market-search"
+                    type="search"
+                    placeholder="Search ticker or market"
+                    aria-label="Search markets"
+                  />
+                </div>
+              </div>
+              <div class="table-scroll">
+                <table class="market-table">
+                  <thead>
+                    <tr>
+                      <th>MARKET / OUTCOME</th>
+                      <th>CONTROL · P(YES)</th>
+                      <th>CONTROL TRADE</th>
+                      <th class="num">CONTROL P&amp;L</th>
+                      <th>TEST · P(YES)</th>
+                      <th>TEST TRADE</th>
+                      <th class="num">TEST P&amp;L</th>
+                      <th class="num">P&amp;L Δ</th>
+                    </tr>
+                  </thead>
+                  <tbody id="pair-markets"></tbody>
+                </table>
+              </div>
+            </section>
+          </section>
+          <details id="forward-comparison" class="panel utility-details">
+            <summary>
+              <span
+                ><span class="eyebrow">SECONDARY DETAIL</span
+                ><strong>Compare saved forward reports</strong></span
+              ><span class="utility-toggle">Open ↗</span>
+            </summary>
+            <div class="utility-body">
+              <div class="compare-selects">
+                <label>CONTROL<select id="variant-a"></select></label><span class="versus">vs</span
+                ><label>TEST<select id="variant-b"></select></label>
+              </div>
+              <div id="backtest-results" hidden>
+                <div class="comparison-grid">
+                  <div id="baseline-card" class="result-card"></div>
+                  <div id="challenger-card" class="result-card"></div>
+                </div>
+                <section id="run-version-panel" class="panel version-panel"></section>
+                <section id="probability-panel" class="panel probability-panel"></section>
+                <section class="panel chart-panel">
+                  <div class="panel-header">
+                    <div>
+                      <div class="eyebrow">EQUITY PATH</div>
+                      <h2>Portfolio trajectory</h2>
+                    </div>
+                    <div id="chart-legend" class="chart-legend"></div>
+                  </div>
+                  <div id="equity-chart" class="chart-wrap"></div>
+                </section>
+                <section class="panel trade-panel">
+                  <div class="panel-header">
+                    <div>
+                      <div class="eyebrow">TRADE REVIEW</div>
+                      <h2>What changed</h2>
+                    </div>
+                    <span id="trade-diff-count" class="panel-header-note"></span>
+                  </div>
+                  <div id="trade-diff-summary" class="diff-summary"></div>
+                  <div class="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>MARKET</th>
+                          <th>CONTROL</th>
+                          <th>TEST</th>
+                          <th class="num">P&amp;L Δ</th>
+                          <th>CHANGE</th>
+                        </tr>
+                      </thead>
+                      <tbody id="trade-diff-body"></tbody>
+                    </table>
+                  </div>
+                </section>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <section id="forward-view" class="view" aria-labelledby="forward-title">
+          <div class="page-heading">
+            <div>
+              <div class="eyebrow">FORWARD STUDY / FUTURE DAY</div>
+              <h1 id="forward-title">Forward tests<span class="heading-period">.</span></h1>
+              <p class="lede">
+                Capture new forecasts for a future day, then follow the paper decisions through
+                settlement.
+              </p>
+            </div>
+          </div>
+          <div id="forward-message" class="message" role="status" hidden></div>
+          <section id="forward-jobs-panel" class="panel jobs-panel" hidden>
+            <div class="panel-header">
+              <div>
+                <div class="eyebrow">IN PROGRESS</div>
+                <h2>Forward jobs</h2>
+              </div>
+              <span class="panel-header-note">Updates automatically</span>
+            </div>
+            <button class="job-summary" aria-controls="forward-jobs" type="button" hidden></button>
+            <div id="forward-jobs" class="jobs-list"></div>
+          </section>
+          <div class="forward-grid">
+            <section class="panel forward-form-panel">
+              <div class="panel-header">
+                <div>
+                  <div class="eyebrow">NEW STUDY</div>
+                  <h2>Start a capture</h2>
+                </div>
+                <span class="dataset-pill">PAPER ONLY</span>
+              </div>
+              <form id="forward-form" class="composer-form">
+                <div class="form-two">
+                  <div class="field">
+                    <label for="forward-date">FUTURE DATE · NEW YORK</label
+                    ><input id="forward-date" type="date" required />
+                  </div>
+                  <div class="field">
+                    <label for="forward-name">STUDY NAME <span class="optional">OPTIONAL</span></label
+                    ><input
+                      id="forward-name"
+                      type="text"
+                      maxlength="80"
+                      placeholder="Auto-named if left blank"
+                    />
+                  </div>
+                </div>
+                <div class="form-section-title">Production + challengers</div>
+                <p class="form-hint">Production is always included. Choose 1–5 challenger versions.</p>
+                <div id="forward-variants" class="variant-choices"></div>
+                <div class="cost-confirm">
+                  <label
+                    ><input id="confirm-cost" type="checkbox" required /><span
+                      >I understand this capture may make up to four paid model requests per version,
+                      including production. It places paper orders only.</span
+                    ></label
+                  >
+                </div>
+                <button id="start-forward" class="primary-button" type="submit">
+                  <span>Start forward test</span><span aria-hidden="true">↗</span>
+                </button>
+                <p class="form-hint">
+                  API credentials stay on the local service; this page sends only your study selections.
+                  No live order is submitted.
+                </p>
+              </form>
+            </section>
+            <aside class="forward-notes">
+              <div class="note-number">01</div>
+              <h2>NYC daily high</h2>
+              <p>
+                All versions forecast the same future day and use the same quotes. Each temperature band
+                belongs to one event.
+              </p>
+              <div class="note-divider"></div>
+              <div class="note-number">02</div>
+              <h2>Settlement checks</h2>
+              <p id="settle-mode">Checks use the original forecasts.</p>
+            </aside>
+          </div>
+          <section class="results-heading">
+            <div>
+              <div class="eyebrow">HISTORY</div>
+              <h2>Forward studies</h2>
+            </div>
+            <span class="panel-header-note">Settlement checks make no paid forecast calls</span>
+          </section>
+          <div id="forward-history" class="forward-history"></div>
+        </section>
+        <footer class="footer">
+          <span>EVENTLAB / RESEARCH ENVIRONMENT</span
+          ><span>All values represent simulated paper trading.</span>
+        </footer>
+      </main>
+    </div>
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>
