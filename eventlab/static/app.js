@@ -155,6 +155,7 @@
       ["NO ask", pct(quote.no_ask)],
       ["YES depth", number(quote.yes_size)],
       ["NO depth", number(quote.no_size)],
+      ...Object.entries(features.stage_models || {}).map(([stage, model]) => [stage + " model", model]),
       ...arr(features.evidence)
         .slice(0, 4)
         .map((r) => [r.source, r.signal == null ? r.citation_title || r.url : pct(r.signal)]),

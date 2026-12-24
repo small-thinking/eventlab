@@ -109,6 +109,9 @@ class Engine:
                         action = "buy"
             elif action != "skip":
                 raise ValueError("unknown screening decision")
+            if screen.get("model"):
+                features.setdefault("stage_models", {})["screening"] = screen["model"]
+                features["screen_reason"] = screen["reason"]
         state = {"skip": "skipped", "defer": "deferred", "pass": "done", "buy": "done"}[action]
         features["quote"] = {
             k: m.get(k) for k in ("as_of", "yes_ask", "no_ask", "yes_size", "no_size")

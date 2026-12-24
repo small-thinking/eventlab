@@ -24,13 +24,26 @@ uv run python -m eventlab serve --mode polymarket_us --port 8766 --batch 2
 uv run python -m eventlab serve --mode kalshi --port 8767 --batch 2
 ```
 
-Use the venue only with appropriate permissions. [Kalshi's developer agreement](https://assets.kalshi.com/Kalshi-Developer-Agreement.pdf) covers member use for their own trading and restricts third-party sharing. Kalshi data stays local, and the OpenAI backend rejects that venue. Review [Polymarket US access](https://docs.polymarket.us/api-reference/authentication) and applicable permissions before sending any market questions or user-provided evidence to an external model.
+Use the venue only with appropriate permissions. [Kalshi's developer agreement](https://assets.kalshi.com/Kalshi-Developer-Agreement.pdf) covers member use for their own trading and restricts third-party sharing. Kalshi data stays local, and the OpenAI backend rejects that venue. Review [Polymarket US access](https://docs.polymarket.us/api-reference/authentication) and applicable permissions before sending public US market questions, settlement criteria or user-provided evidence to an external model.
 
 - Add `--interval 60` for repeated polling. The default is manual. For a one-shot worker use `step` instead of `serve`. The server owns its desk exclusively, so stop it before using a separate command against the same desk.
 - The [Kalshi reader](https://docs.kalshi.com/api-reference/market/get-markets) starts with the last seven days of new listings, excludes multivariate markets and follows overlapping creation windows with cursors. The [US reader](https://docs.polymarket.us/api-reference/markets/get-markets) pages through active markets with offset overlap and returns to the first page. Changing pagination may miss short-lived contracts. No guarantee of full venue coverage. A missing US event identifier falls back to the market slug.
 - The public offline desk abstains without eligible evidence. To supply independent data, use `--evidence data/signals.jsonl` with one Evidence record per line, matching the event identifier in the queue JSON. The file is read each cycle. No API keys are used for discovery.
 - To enable paid research, create a local `.env` from `.env.example` if missing, set permissions to 600, and enter the OpenAI key locally. Environment variables take precedence. Use `uv run python -m eventlab serve --mode polymarket_us --backend openai --batch 1 --port 8768`. Each qualifying research job can invoke screening, one web search request, extraction and probability estimation. Automatic polling can incur ongoing charges. No web results with unverified publication dates are accepted in historical replay.
 - Never commit personal evidence, keys or live databases. Use the ignored `data/` and `.local/` directories. The web app has no remote-user authentication. Do not expose it to the network.
+
+## Routing models
+
+Set `OPENAI_MODEL` for the whole pipeline. Empty or missing overrides inherit it. Restart the server after editing the private `.env`. Each Decision lens shows which model stages ran. Rules can skip or delay work before calling a model.
+
+| Override | Stage |
+| --- | --- |
+| `OPENAI_SCREENING_MODEL` | Skip, defer or research |
+| `OPENAI_RESEARCH_MODEL` | Web search with citations |
+| `OPENAI_FEATURE_MODEL` | Extract structured features |
+| `OPENAI_PROBABILITY_MODEL` | Estimate YES probability |
+
+All four default to `gpt-6-luna`. Order sizing, price limits and paper execution stay deterministic. Historical replay ignores the online model configuration.
 
 ## Point-in-time experiments
 
@@ -71,3 +84,7 @@ uv run ruff format --check
 ```
 
 The initial MVP was checked with offline integration tests, a real public Polymarket US listing and order book, and local Chrome dashboard interactions. Kalshi and OpenAI responses were mocked. No production credentials or funds were used. Next validation is a single opt-in OpenAI cycle and a permitted Kalshi read. A forward archive and venue-specific execution models would improve later experiments.
+
+### Stage routing validation
+
+Four stage-specific overrides and per-decision model tracking are implemented. A follow-up check passed 30 automated tests, lint and formatting. A public Kalshi listing and quote refresh succeeded. On a single Polymarket US question, GPT-6 Luna first skipped the ambiguous title alone. With public settlement criteria included, it completed all four stages and produced three distinct source URLs. The paper strategy abstained. This checks integration only. No authenticated exchange operations or real trades were attempted.

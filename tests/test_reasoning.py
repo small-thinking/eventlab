@@ -109,6 +109,10 @@ def test_mocked_live_sdk_structured_features_and_citations(monkeypatch):
         types.SimpleNamespace(OpenAI=lambda **kwargs: types.SimpleNamespace(responses=responses)),
     )
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("OPENAI_MODEL", "fallback")
+    monkeypatch.setenv("OPENAI_RESEARCH_MODEL", "web")
+    monkeypatch.setenv("OPENAI_FEATURE_MODEL", "  ")
+    monkeypatch.setenv("OPENAI_PROBABILITY_MODEL", "predictor")
     pipeline = build_pipeline("openai", replay=False)
     item = market(event="opaque-event-id", title="Will the city report rain tomorrow?")
     features = pipeline.research(item, [], 100)
@@ -117,6 +121,12 @@ def test_mocked_live_sdk_structured_features_and_citations(monkeypatch):
     assert features["evidence"][0]["published_at"] is None
     assert features["summary"] == "Forecast supports rain"
     assert pipeline.predict(item, features, 100) == 0.65
+    assert [args["model"] for _, args in calls] == ["web", "fallback", "predictor"]
+    assert features["stage_models"] == {
+        "research": "web",
+        "feature": "fallback",
+        "probability": "predictor",
+    }
     assert calls[0][1]["tools"] == [{"type": "web_search", "search_context_size": "low"}]
     assert "Will the city report rain tomorrow?" in calls[0][1]["input"]
     assert "opaque-event-id" not in str(calls)
@@ -184,6 +194,7 @@ def test_live_screen_uses_structured_decision_after_rule_filter(monkeypatch):
         types.SimpleNamespace(OpenAI=lambda **kwargs: types.SimpleNamespace(responses=Responses())),
     )
     monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    monkeypatch.setenv("OPENAI_SCREENING_MODEL", "triage")
     pipeline = build_pipeline("openai", replay=False)
     assert pipeline.screen(market(volume=50), 100)["action"] == "skip"
     assert calls == []
@@ -191,9 +202,21 @@ def test_live_screen_uses_structured_decision_after_rule_filter(monkeypatch):
         market(event="opaque", title="Will rain be reported?", closes_at=1000), 100
     )
     assert decision == {
+        "model": "triage",
         "action": "defer",
         "reason": "await official announcement",
         "delay_seconds": 600,
     }
     assert calls[0]["text_format"].__name__ == "ScreeningDecision"
+    assert decision["model"] == calls[0]["model"] == "triage"
     assert "opaque" not in str(calls)
+
+
+def test_us_question_uses_contract_criteria_without_sending_private_fields():
+    from eventlab.reasoning import _public_question
+
+    item = market(venue="polymarket_us", title="Range on Dec 25?", rules="Dec 25, 2026 using BRTI")
+    question = _public_question(item)
+    assert item["rules"] in question
+    assert "0.4" not in question and item["ticker"] not in question
+    assert item["rules"] not in _public_question({**item, "venue": "kalshi"})
